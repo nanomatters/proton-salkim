@@ -2093,7 +2093,10 @@ class Session:
         if "wined3d11" in self.compat_config:
             self.compat_config.add("wined3d")
 
-        if self.env.get("SteamGameId") == "4005300": # Dating 4 Girls
+        if self.env.get("SteamGameId") in [
+                "4005300", # Dating 4 Girls
+                "747920", # Hero Plus
+                ]:
             self.env.setdefault("PROTON_USE_WOW64", "1")
         if self.env.get("PROTON_USE_WOW64") == "1" and platform.machine() == "x86_64":
             self.env.setdefault("WINEARCH", "wow64")
