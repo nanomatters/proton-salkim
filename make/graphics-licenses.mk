@@ -30,7 +30,9 @@ GRAPHICS_LICENSE_FILES := \
 	extras/dxvk-sarek/include/spirv/LICENSE \
 	extras/dxvk-sarek/include/vulkan/LICENSE.md \
 	dxvk/subprojects/libdisplay-info/data/LICENSE.hwdata \
-	dxvk/subprojects/libdisplay-info/data/COPYING.hwdata
+	dxvk/subprojects/libdisplay-info/data/COPYING.hwdata \
+	dxvk-igdext/LICENSE.md \
+	dxvk-igdext/dxvk-igdext_third-party-programs.md
 
 # Recent Khronos headers split their notice and license texts. Older pinned
 # copies carry a self-contained LICENSE instead.

@@ -153,3 +153,6 @@
 [submodule "mesa"]
 	path = mesa
 	url = https://gitlab.freedesktop.org/nanomatters/mesa.git
+[submodule "dxvk-igdext"]
+	path = dxvk-igdext
+	url = https://github.com/GameTechDev/dxvk-igdext

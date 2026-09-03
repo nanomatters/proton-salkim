@@ -965,6 +965,15 @@ class CompatData:
                     if tracked_name not in prev_tracked_files:
                         tracked_files.write(tracked_name + "\n")
 
+    def install_igdext(self, tracked_files):
+        source = g_proton.arch_pe_dir("wine/igdext", False) + "igdext64.dll"
+        if not os.path.isfile(source):
+            return
+
+        store = "drive_c/windows/system32/DriverStore/FileRepository/igd_faux.inf_1"
+        makedirs(os.path.join(self.prefix_dir, store))
+        try_copy(source, store, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+
     def copy_steam_client_files(self, steamdir, steam_dir, tracked_files):
         if steamdir:
             for src, dst in (("steamclient.dll", "steamclient.dll"),
@@ -1452,6 +1461,8 @@ class CompatData:
                                  prefix=self.prefix_dir,
                                  track_file=tracked_files,
                                  link_debug=True)
+
+                self.install_igdext(tracked_files)
 
             setup_game_dir_drive()
             setup_steam_dir_drive()
