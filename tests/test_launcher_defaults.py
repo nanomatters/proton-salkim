@@ -80,13 +80,14 @@ class LauncherDefaults(unittest.TestCase):
     def test_compatibility_lists(self):
         config = next(node for node in TREE.body if isinstance(node, ast.FunctionDef)
                       and node.name == "default_compat_config")
-        flags = ("noopwr", "noopwrx11", "noxalia")
+        flags = ("noopwr", "noopwrx11", "noxalia", "nomfdxgiman")
         blocks = [node for node in ast.walk(config) if isinstance(node, ast.If)
                   and any(isinstance(statement, ast.Expr) and
                           any(has_string(statement, flag) for flag in flags)
                           for statement in node.body)]
         for appid, expected in (("4520000", {"noopwr"}), ("5187730", {"noopwr"}),
                                 ("5270630", {"noopwr"}), ("1172620", {"noopwrx11"}),
+                                ("1017900", {"noopwrx11"}), ("1331440", {"nomfdxgiman"}),
                                 ("230410", {"noopwr"}), ("3285880", {"noxalia"}), ("0", set())):
             with self.subTest(appid=appid):
                 namespace = {"appid": appid, "ret": set()}
