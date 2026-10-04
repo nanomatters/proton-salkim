@@ -1,0 +1,112 @@
+From: Katharina Dröge <kate@commandmc.de>
+Date: Sun, 4 Oct 2026 12:22:33 +0200
+Subject: [PATCH] Resolve store codenames before inferring a prefix ID.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/9e769f3b754c8c50fd983233fbbfcf38bbeb9b05
+
+Keep explicit game IDs first. Handle missing databases, short CSV rows
+and prefix paths without digits.
+
+---
+diff --git a/fix.py b/fix.py
+index df22d03c8..fc0715d0d 100644
+--- a/fix.py
++++ b/fix.py
+@@ -7,6 +7,7 @@ import csv
+
+ from functools import lru_cache
+ from importlib import import_module
++from pathlib import Path
+ from typing import Optional
+
+ from .util import ProtonVersion
+@@ -16,25 +17,54 @@ from .logger import log
+
+
+ @lru_cache
+-def get_game_id() -> str:
+-    """Trys to return the game id from environment variables"""
+-    if 'UMU_ID' in os.environ:
+-        return os.environ['UMU_ID']
+-    if 'SteamAppId' in os.environ:
+-        return os.environ['SteamAppId']
+-    if 'SteamGameId' in os.environ:
+-        return os.environ['SteamGameId']
++def get_game_id() -> Optional[str]:
++    """Prefer explicit IDs to store codenames and inferred prefix numbers."""
++    umu_id = os.environ.get('UMU_ID')
++    if umu_id and umu_id not in ('0', 'umu-default'):
++        return umu_id
++    if not umu_id:
++        for name in ('SteamAppId', 'SteamGameId'):
++            game_id = os.environ.get(name)
++            if game_id and game_id != '0':
++                return game_id
++
++    store = os.environ.get('STORE')
++    codename = os.environ.get('CODENAME')
++    if store and codename and codename.lower() != 'none':
++        resolved = resolve_codename(codename, store.lower())
++        if resolved:
++            return resolved
++
++    if umu_id:
++        return umu_id
+     if 'STEAM_COMPAT_DATA_PATH' in os.environ:
+-        return re.findall(r'\d+', os.environ['STEAM_COMPAT_DATA_PATH'])[-1]
++        numbers = re.findall(r'\d+', os.environ['STEAM_COMPAT_DATA_PATH'])
++        return numbers[-1] if numbers else None
+
+     log.crit('Game ID not found in environment variables')
+     exit()
+
+
++@lru_cache
++def resolve_codename(codename: str, store: str) -> Optional[str]:
++    """Look up a store-specific codename in the bundled UMU database."""
++    db = Path(__file__).with_name('umu-database.csv')
++    try:
++        with db.open(encoding='utf-8-sig', newline='') as stream:
++            for row in csv.reader(stream):
++                if len(row) > 3 and row[1] == store and row[2] == codename:
++                    return row[3]
++    except (OSError, UnicodeError, csv.Error) as error:
++        log.warn(f'Could not read the UMU database: {error}')
++    return None
++
++
+ def get_game_title(database: str) -> str:
+     """Get the game name from the local umu database"""
+-    umu_id = os.environ['UMU_ID']
+-    store = os.environ.get('STORE') or 'none'
++    umu_id = os.environ.get('UMU_ID')
++    if umu_id in (None, '', '0', 'umu-default'):
++        umu_id = get_game_id()
++    store = (os.environ.get('STORE') or 'none').lower()
+     title = 'UNKNOWN'
+
+     try:
+@@ -57,13 +87,13 @@ def get_game_title(database: str) -> str:
+ @lru_cache
+ def get_game_name() -> str:
+     """Tries to return the game name from environment variables"""
+-    if os.environ.get('UMU_ID'):
++    if os.environ.get('UMU_ID') or (os.environ.get('STORE') and os.environ.get('CODENAME')):
+         database = f'{os.path.dirname(os.path.abspath(__file__))}/umu-database.csv'
+         return get_game_title(database)
+
+     try:
+         log.debug('UMU_ID is not in environment')
+-        game_library = re.findall(r'.*/steamapps', os.environ['PWD'], re.IGNORECASE)[-1]
++        game_library = re.findall(r'.*/steamapps', os.environ.get('PWD', ''), re.IGNORECASE)[-1]
+         game_manifest = os.path.join(game_library, f'appmanifest_{get_game_id()}.acf')
+
+         with open(game_manifest, encoding='utf-8') as appmanifest:
+@@ -166,7 +196,7 @@ def _run_fix(
+     return True
+
+
+-def run_fix(game_id: str, *, stage: str) -> None:
++def run_fix(game_id: Optional[str], *, stage: str) -> None:
+     """Loads a gamefix module by it's gameid
+
+     local fixes prevent global fixes from being executed
