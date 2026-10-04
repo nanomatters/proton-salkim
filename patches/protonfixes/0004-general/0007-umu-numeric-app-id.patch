@@ -1,0 +1,25 @@
+From: Katharina Dröge <kate@commandmc.de>
+Date: Sun, 4 Oct 2026 12:22:33 +0200
+Subject: [PATCH] Apply Proton compatibility defaults to numeric UMU IDs.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/9e769f3b754c8c50fd983233fbbfcf38bbeb9b05
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/d543bb126bfa967523fe8c06492548eb8bbc92e8
+
+Only forward a complete umu-<number> ID when the launcher has no
+compatibility app ID.
+
+---
+diff --git a/fix.py b/fix.py
+index fc0715d0d..ed0039d46 100644
+--- a/fix.py
++++ b/fix.py
+@@ -205,4 +205,10 @@ def run_fix(game_id: Optional[str], *, stage: str) -> None:
+         return
+
++    # Proton reads per-game compatibility defaults before creating the session.
++    if stage == 'early' and os.environ.get('STEAM_COMPAT_APP_ID', '') in ('', '0'):
++        match = re.fullmatch(r'umu-([1-9][0-9]*)', game_id)
++        if match:
++            os.environ['STEAM_COMPAT_APP_ID'] = match[1]
++
+     if config.main.enable_checks:
+         run_checks()
