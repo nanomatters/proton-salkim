@@ -1,0 +1,47 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Mon, 19 Oct 2026 10:39:09 -0600
+Subject: [PATCH] Check the last Windows version set by Winetricks.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/0ad203c798d279befbc7d86355cc6559e4ec4155
+
+Star Citizen needs to restore Windows 10 after installing .NET. Older
+entries in the log can otherwise prevent the switch.
+
+---
+diff --git a/util.py b/util.py
+index ea1d730fe..182e30795 100644
+--- a/util.py
++++ b/util.py
+@@ -229,4 +229,10 @@ def _forceinstalled(verb: str) -> None:
+
+
++WINETRICKS_WINVER_VERBS = frozenset((
++    'nt351', 'nt40', 'vista', 'win10', 'win11', 'win20', 'win2k', 'win2k3', 'win2k8',
++    'win2k8r2', 'win30', 'win31', 'win7', 'win8', 'win81', 'win95', 'win98', 'winme', 'winxp',
++))
++
++
+ def _checkinstalled(verb: str, logfile: str = 'winetricks.log') -> bool:
+     """Returns True if the winetricks verb is found in the winetricks log"""
+@@ -249,4 +255,15 @@ def _checkinstalled(verb: str, logfile: str = 'winetricks.log') -> bool:
+         except OSError:
+             return False
++    # Only the last Windows version applies. Installing dotnet40 sets winxp.
++    if verb in WINETRICKS_WINVER_VERBS:
++        try:
++            with open(winetricks_log, encoding='ascii') as tricklog:
++                for line in reversed(tricklog.readlines()):
++                    version = line.strip()
++                    if version in WINETRICKS_WINVER_VERBS:
++                        return version == verb
++        except OSError:
++            pass
++        return False
+     # Check for regular verbs
+     try:
+@@ -265,5 +282,5 @@ def checkinstalled(verb: str) -> bool:
+
+     log.info(f'Checking if winetricks "{verb}" is installed')
+-    if _checkinstalled(verb, 'winetricks.log.forced'):
++    if verb not in WINETRICKS_WINVER_VERBS and _checkinstalled(verb, 'winetricks.log.forced'):
+         return True
+     return _checkinstalled(verb)
