@@ -1,0 +1,58 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Thu, 22 Oct 2026 15:19:17 -0600
+Subject: [PATCH] Update the Star Citizen launcher dependencies.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/63f215af96ffc9ff836e2719db0e43e3e809f6ba
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/0ad203c798d279befbc7d86355cc6559e4ec4155
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/eec73a0b2ceedbe06897ee4708bbfa6f382ddc3e
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/14ba918767463a771f02f53a9c4eacaeefe7fb53
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/af5359510b229cd9d582cafed4a1f6713ebb3cf1
+
+Include the early DLL copy hook by Stelios Tsampas. Prepare missing NGX
+DLL names without modifying libcuda or replacing existing files.
+
+---
+diff --git a/gamefixes-umu/umu-starcitizen.py b/gamefixes-umu/umu-starcitizen.py
+index b543b1edf..8788c367b 100644
+--- a/gamefixes-umu/umu-starcitizen.py
++++ b/gamefixes-umu/umu-starcitizen.py
+@@ -2,20 +2,19 @@
+
+ import os
++from contextlib import suppress
++
+ from protonfixes import util
+
+
++def early() -> None:
++    os.environ['PROTON_DLL_COPY'] = '*'
++
++
+ def main() -> None:
+-    # patch libcuda to workaround crashes related to DLSS
+-    # See: https://github.com/jp7677/dxvk-nvapi/issues/174#issuecomment-2227462795
+-    patched = util.patch_libcuda()
+-    if patched:
+-        # Satisfy check for the existence of these dlls when trying to initialize ngx
+-        # Copy an existing DLL to these three names
+-        env_path = os.path.join(util.protonprefix(), 'drive_c', 'windows', 'system32')
+-        dest_files = ['cryptbase.dll', 'devobj.dll', 'drvstore.dll']
+-        for file in dest_files:
+-            link_path = os.path.join(env_path, file)
+-            if not os.path.isfile(link_path):
+-                os.symlink('security.dll', link_path)
++    # NGX checks for these names. Keep any existing DLLs or links.
++    system32 = util.protonprefix() / 'drive_c/windows/system32'
++    for name in ('cryptbase.dll', 'devobj.dll', 'drvstore.dll'):
++        with suppress(FileExistsError):
++            (system32 / name).symlink_to('security.dll')
+
+     # RSI Launcher depends on powershell
+@@ -25,4 +24,8 @@ def main() -> None:
+     util.protontricks('vcrun2022')
+
++    # The launcher needs .NET 4.8, whose installer changes the Windows version.
++    util.protontricks('dotnet48')
++    util.protontricks('win10')
++
+     # Prevent RSI Launcher install and update from hanging indefinitely
+     util.winedll_override('dxwebsetup.exe', util.OverrideOrder.DISABLED)
