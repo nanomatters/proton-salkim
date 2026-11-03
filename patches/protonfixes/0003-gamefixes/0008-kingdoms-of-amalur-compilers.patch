@@ -1,0 +1,29 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Mon, 2 Nov 2026 22:36:50 -0700
+Subject: [PATCH] Install both shader compilers for Kingdoms of Amalur.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/28a02c25e4b895131c9ebdeda411ec3646b38151
+
+---
+diff --git a/gamefixes-steam/1041720.py b/gamefixes-steam/1041720.py
+new file mode 100644
+index 000000000..9eefe6893
+--- /dev/null
++++ b/gamefixes-steam/1041720.py
+@@ -0,0 +1,9 @@
++"""Game fix for Kingdoms of Amalur: Re-Reckoning"""
++
++from protonfixes import util
++
++
++def main() -> None:
++    """Textures flicker and parts of character models flicker in and out without the native shader compilers"""
++    util.protontricks('d3dcompiler_43')
++    util.protontricks('d3dcompiler_47')
+diff --git a/gamefixes-umu/umu-1041720.py b/gamefixes-umu/umu-1041720.py
+new file mode 120000
+index 000000000..0d5bfe55f
+--- /dev/null
++++ b/gamefixes-umu/umu-1041720.py
+@@ -0,0 +1 @@
++../gamefixes-steam/1041720.py
+\ No newline at end of file
