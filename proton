@@ -2100,6 +2100,9 @@ class Session:
                 "457420", # Surgeon Simulator VR: Meet The Medic
                 ]:
             self.env.setdefault("PROTON_USE_WOW64", "1")
+        if self.env.get("SteamGameId") == "1361210": # Warhammer 40,000: Darktide
+            self.env.setdefault("WINE_IGNORE_STARTUP_SHOW_WINDOW", "1")
+
         if self.env.get("PROTON_USE_WOW64") == "1" and platform.machine() == "x86_64":
             self.env.setdefault("WINEARCH", "wow64")
         self.check_environment("PROTON_USE_WOW64", "wow64")
