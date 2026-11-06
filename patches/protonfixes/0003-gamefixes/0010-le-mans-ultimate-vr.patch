@@ -1,0 +1,20 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Fri, 6 Nov 2026 15:18:41 -0700
+Subject: [PATCH] Use builtin d3dx11_43 for Le Mans Ultimate VR.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/9466f1e638d4a66fe5415c1d903979490ad687c8
+
+---
+diff --git a/gamefixes-steam/2399420.py b/gamefixes-steam/2399420.py
+new file mode 100644
+index 000000000..4f7dd2180
+--- /dev/null
++++ b/gamefixes-steam/2399420.py
+@@ -0,0 +1,8 @@
++"""Game fix for Le Mans Ultimate"""
++
++from protonfixes import util
++
++
++def main() -> None:
++    """Use the builtin d3dx11_43 and its CUR/ICO loader, the game crashes in VR without it"""
++    util.winedll_override('d3dx11_43', util.OverrideOrder.BUILTIN)
