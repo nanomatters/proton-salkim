@@ -1,0 +1,48 @@
+From: martin el cheikh <martinelcheikh@gmail.com>
+Date: Mon, 9 Nov 2026 00:42:33 -0300
+Subject: [PATCH] Create the missing Wolfenstein cache directories.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/550daa15d4b880caec0d4a74d315fd5464b12968
+
+---
+diff --git a/gamefixes-steam/201810.py b/gamefixes-steam/201810.py
+new file mode 100644
+index 000000000..f7cbb7945
+--- /dev/null
++++ b/gamefixes-steam/201810.py
+@@ -0,0 +1,15 @@
++"""Game fix for Wolfenstein: The New Order"""
++
++from protonfixes import util
++from protonfixes.logger import log
++
++
++def main() -> None:
++    """Create cache directory in AppData Local to prevent crash on launch"""
++    cache_dir = (
++        util.protonprefix()
++        / 'drive_c/users/steamuser/AppData/Local/MachineGames/Wolfenstein The New Order'
++    )
++    if not cache_dir.is_dir():
++        log.info(f'Creating cache directory: {cache_dir}')
++        cache_dir.mkdir(parents=True, exist_ok=True)
+diff --git a/gamefixes-steam/350080.py b/gamefixes-steam/350080.py
+new file mode 100644
+index 000000000..b0790300e
+--- /dev/null
++++ b/gamefixes-steam/350080.py
+@@ -0,0 +1,15 @@
++"""Game fix for Wolfenstein: The Old Blood"""
++
++from protonfixes import util
++from protonfixes.logger import log
++
++
++def main() -> None:
++    """Create cache directory in AppData Local to prevent crash on launch"""
++    cache_dir = (
++        util.protonprefix()
++        / 'drive_c/users/steamuser/AppData/Local/MachineGames/Wolfenstein The Old Blood'
++    )
++    if not cache_dir.is_dir():
++        log.info(f'Creating cache directory: {cache_dir}')
++        cache_dir.mkdir(parents=True, exist_ok=True)
