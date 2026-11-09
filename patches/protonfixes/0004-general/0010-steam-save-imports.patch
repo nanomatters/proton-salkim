@@ -1,0 +1,260 @@
+From: martin el cheikh <martinelcheikh@gmail.com>
+Date: Mon, 9 Nov 2026 20:25:15 -0300
+Subject: [PATCH] Find Steam saves and accounts across libraries.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/c6f2d1bb8f5a537178e3163ef3ddccd12bfd53c8
+
+Use a local text reader for the two Steam KeyValues files. Keep working
+links, repair dangling ones and avoid choosing a different account when
+the requested Steam user is missing.
+
+---
+diff --git a/util.py b/util.py
+index feb80dc6b..ec0d4137a 100644
+--- a/util.py
++++ b/util.py
+@@ -1109,6 +1109,73 @@ def set_game_drive(enabled: bool) -> None:
+     set_environment('PROTON_SET_GAME_DRIVE', str(int(enabled)))
+
+
++def parse_vdf(text: str) -> dict[str, Any]:
++    """Read the text KeyValues used in Steam's library and account files."""
++    token = re.compile(r'\s+|//[^\n]*|"(?:\\.|[^"\\])*"|[{}]|[^\s{}"]+')
++    escapes = {'n': '\n', 't': '\t', 'r': '\r', '"': '"', '\\': '\\'}
++    stack = [{}]
++    key = None
++    pos = 1 if text.startswith('\ufeff') else 0
++    while pos < len(text):
++        match = token.match(text, pos)
++        if not match:
++            raise ValueError('Unterminated VDF string')
++        pos = match.end()
++        value = match[0]
++        if value.isspace() or value.startswith('//'):
++            continue
++        if value == '{':
++            if key is None:
++                raise ValueError('Missing VDF section name')
++            section = {}
++            stack[-1][key] = section
++            stack.append(section)
++            key = None
++        elif value == '}':
++            if key is not None or len(stack) == 1:
++                raise ValueError('Unexpected end of VDF section')
++            stack.pop()
++        else:
++            if value.startswith('"'):
++                value = re.sub(r'\\(.)', lambda m: escapes.get(m[1], m[0]), value[1:-1])
++            if key is None:
++                key = value
++            else:
++                stack[-1][key] = value
++                key = None
++
++    if len(stack) != 1 or key is not None:
++        raise ValueError('Incomplete Steam VDF file')
++    return stack[0]
++
++
++def _steam_section(filename: str, section: str) -> dict:
++    root = os.environ.get('STEAM_COMPAT_CLIENT_INSTALL_PATH') or os.environ.get('STEAM_BASE_FOLDER')
++    if not root:
++        return {}
++    try:
++        data = parse_vdf((Path(root) / filename).read_text(encoding='utf-8-sig'))
++    except (OSError, ValueError) as error:
++        log.warn(f'Could not read {filename}: {error}')
++        return {}
++    for name, entries in data.items():
++        if name.lower() == section and isinstance(entries, dict):
++            return entries
++    return {}
++
++
++def _steam_libraries() -> Generator[Path, None, None]:
++    folders = _steam_section('steamapps/libraryfolders.vdf', 'libraryfolders')
++    for index, entry in folders.items():
++        if not index.isdecimal():
++            continue
++        # Older Steam clients used a path string directly instead of a section.
++        if isinstance(entry, dict):
++            entry = next((v for k, v in entry.items() if k.lower() == 'path'), None)
++        if isinstance(entry, str) and Path(entry).is_absolute():
++            yield Path(entry)
++
++
+ def import_saves_folder(
+     from_appid: int, relative_path: str, is_demo: bool = False
+ ) -> bool:
+@@ -1126,103 +1193,85 @@ def import_saves_folder(
+         This is good for obtaining save data from demos that save in the same location as the full game, in case the full game already made the target folder.
+         This also means you won't lose the files if you delete the demo's prefix.
+     """
+-    from pathlib import Path
+-
+-    paths = []
+-    # Valid Steam app IDs always end with a zero.
+     if from_appid <= 0 or from_appid % 10 != 0:
+-        log.warn(f'Invalid ID used for import_saves_folder ({from_appid}).')
+         return False
+-    # Locate the prefix for from_appid
+-    # The location of Steam's main folder can be found in the STEAM_BASE_FOLDER environment variable
+-    # The libraryfolders.vdf file contains the paths for all your Steam library folders that are known to the Steam client, including those on external drives or SD cards.
+-    try:
+-        with open(
+-            f'{os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")}/steamapps/libraryfolders.vdf'
+-        ) as f:
+-            for i in f.readlines():
+-                # Looking for lines of the format
+-                # \t\t"path"\t\t"(the path)"
+-                if '"path"' in i:
+-                    paths.append(i[11:-2])
+-    except FileNotFoundError:
+-        log.info("Could not find Steam's libraryfolders.vdf file.")
++
++    # Monster Hunter Wilds imports Steam userdata under Program Files.
++    # Normalize relative to drive_c without resolving the destination link.
++    relative = relative_path.replace('\\', '/').lstrip('/')
++    path = Path(os.path.normpath(Path('users/steamuser') / relative))
++    if not relative or not path.parts or '..' in path.parts:
+         return False
+-    # Find which of the library folders the prefix is in
+-    for i in paths:
+-        if Path(f'{i}/steamapps/compatdata/{from_appid}').exists():
+-            # The user's folder in the prefix location for from_appid
+-            prefix = Path(
+-                f'{i}/steamapps/compatdata/{from_appid}/pfx/drive_c/users/steamuser/{relative_path}'
+-            ).resolve()
+-            if not prefix.exists():
+-                # Better to just abort than create a broken symlink
+-                log.info(
+-                    f'Skipping save data folder import due to location `{relative_path}` not existing in the prefix for {from_appid}.'
+-                )
+-                return False
++
++    goal = Path(protonprefix()) / 'drive_c' / path
++    if goal.is_symlink() and (is_demo or goal.exists()):
++        return False
++    if goal.exists() and not (is_demo and goal.is_dir()):
++        return False
++
++    for library in _steam_libraries():
++        source = library / 'steamapps/compatdata' / str(from_appid) / 'pfx/drive_c' / path
++        if source.is_dir():
+             break
+-    # If one wasn't found, do nothing.
+     else:
+-        log.info(
+-            f'Skipping save data folder import, due to not finding a prefix for game {from_appid} to get the folder from.'
+-        )
+         return False
+-    # Create the symlink
+-    goal = Path(f'{protonprefix()}/drive_c/users/steamuser/{relative_path}').resolve()
+-    # The goal is where we intend to create the symlink
+-    if not goal.exists():
+-        # Create the necessary parent folders if needed
+-        goal.parent.mkdir(parents=True, exist_ok=True)
++
++    try:
++        source = source.resolve(strict=True)
+         if not is_demo:
+-            goal.symlink_to(prefix, True)
+-            log.info(f'Created a symlink at `{goal}` to go to `{prefix}`')
+-        else:
+-            shutil.copytree(prefix, goal)
+-            log.info(f'Copied folder from `{prefix}` to `{goal}`')
+-        return True
+-    elif not goal.is_symlink():
+-        if is_demo and goal.is_dir():
+-            changesMade = False
+-            for i in prefix.iterdir():
+-                # To prevent overwriting files from the full game
+-                if not (goal / i.name).exists():
+-                    if i.is_file():
+-                        shutil.copyfile(i, goal / i.name)
+-                        log.info(f'Copied file from `{i}` to `{goal / i.name}`')
+-                        changesMade = True
+-                    elif i.is_dir():
+-                        shutil.copytree(i, goal / i.name)
+-                        log.info(f'Copied folder from `{i}` to `{goal / i.name}`')
+-                        changesMade = True
+-            return changesMade
+-        else:
+-            return False
+-    elif not goal.readlink().exists():
+-        # In the case the prefix for the other game was moved to another location, remove and re-create the symlink to point to the correct location
+-        goal.unlink()
+-        goal.symlink_to(prefix, True)
+-        log.info(f'Replaced symlink at `{goal}` to go to `{prefix}`')
+-        return True
+-    else:
++            goal.parent.mkdir(parents=True, exist_ok=True)
++            if goal.is_symlink():
++                # Repair the broken link itself, never its former target.
++                from tempfile import TemporaryDirectory
++                with TemporaryDirectory(dir=goal.parent) as tmp:
++                    link = Path(tmp) / 'saves'
++                    link.symlink_to(source, target_is_directory=True)
++                    link.replace(goal)
++            else:
++                goal.symlink_to(source, target_is_directory=True)
++            log.info(f'Linked saves from {source} to {goal}')
++            return True
++
++        # Demo saves are copied so deleting the demo cannot remove progress.
++        if not goal.exists():
++            shutil.copytree(source, goal)
++            return True
++        copied = False
++        for item in source.iterdir():
++            target = goal / item.name
++            if target.exists() or target.is_symlink():
++                continue
++            if item.is_dir():
++                shutil.copytree(item, target)
++            elif item.is_file():
++                shutil.copyfile(item, target)
++            else:
++                continue
++            copied = True
++        return copied
++    except OSError as error:
++        log.warn(f'Could not import saves for {from_appid}: {error}')
+         return False
+
+
+ def get_steam_account_id() -> Optional[str]:
+-    """Returns your 17-digit Steam account ID"""
+-    # The loginusers.vdf file contains information about accounts known to the Steam client, and contains their 17-digit IDs
+-    try:
+-        with open(f'{os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")}/config/loginusers.vdf') as f:
+-            lastFoundId = None
+-            for i in f.readlines():
+-                if len(i) > 1 and i[2:-2].isdigit():
+-                    lastFoundId = i[2:-2]
+-                elif i == (f'\t\t"AccountName"\t\t"{os.environ["SteamUser"]}"\n'):
+-                    return lastFoundId
+-    except FileNotFoundError:
+-        log.info("Could not find Steam's loginusers.vdf file.")
+-        return None
+-    return None
++    """Find the active Steam account without guessing between users."""
++    users = _steam_section('config/loginusers.vdf', 'users')
++    accounts = {
++        uid: {key.lower(): value for key, value in info.items()}
++        for uid, info in users.items()
++        if re.fullmatch(r'[0-9]{17}', uid) and isinstance(info, dict)
++    }
++    name = os.environ.get('SteamUser')
++    if name:
++        matches = [uid for uid, info in accounts.items()
++                   if str(info.get('accountname', '')).casefold() == name.casefold()]
++        return matches[0] if len(matches) == 1 else None
++    for flag in ('mostrecent', 'autologin'):
++        matches = [uid for uid, info in accounts.items() if info.get(flag) == '1']
++        if matches:
++            return matches[0] if len(matches) == 1 else None
++    return next(iter(accounts)) if len(accounts) == 1 else None
+
+
+ def create_dos_device(
