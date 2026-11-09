@@ -1,0 +1,56 @@
+From: martin el cheikh <martinelcheikh@gmail.com>
+Date: Mon, 9 Nov 2026 00:32:32 -0300
+Subject: [PATCH] Expand home paths in Protonfixes settings.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/d32c4ebfa9efde0ddb80fe6379b4484310833959
+
+Keep the spelling of external and relative paths, including symlinks.
+Preserve defaults for omitted options.
+
+---
+diff --git a/config_base.py b/config_base.py
+index aad272067..6f0f3a685 100644
+--- a/config_base.py
++++ b/config_base.py
+@@ -123,6 +123,10 @@ class ConfigBase:
+
+                 parser_items = parser[section_name]
+
++                def _parse_path(option: str) -> Path:
++                    value = parser_items.get(option, '').strip().strip('\'"')
++                    return Path(value).expanduser()
++
+                 # FIXME: match is not supported in Python 3.9
+                 def _get_parse_function(type_name: str) -> Callable[[str], Any]:
+                     # Mapping of type_name to according value get function
+@@ -130,8 +134,8 @@ class ConfigBase:
+                         'int': parser_items.getint,
+                         'float': parser_items.getfloat,
+                         'bool': parser_items.getboolean,
+-                        'Path': lambda option: Path(parser_items.get(option, '')),
+-                        'PosixPath': lambda option: Path(parser_items.get(option, '')),
++                        'Path': _parse_path,
++                        'PosixPath': _parse_path,
+                         'str': parser_items.get,
+                     }.get(type_name, None)
+                     if not value:
+@@ -144,6 +148,8 @@ class ConfigBase:
+
+                 # Iterate over the option objects in this section
+                 for option_name, option_item in section.__dict__.items():
++                    if option_name not in parser_items:
++                        continue
+                     # Get values from config and set it on object
+                     type_name = type(option_item).__name__
+                     func = _get_parse_function(type_name)
+@@ -179,6 +185,11 @@ class ConfigBase:
+                     parser.add_section(section_name)
+
+                 for option_name, option_item in section_item.__dict__.items():
++                    if isinstance(option_item, Path):
++                        try:
++                            option_item = Path('~') / option_item.relative_to(Path.home())
++                        except (ValueError, RuntimeError):
++                            pass
+                     parser.set(section_name, option_name, str(option_item))
+
+             # Write config file
