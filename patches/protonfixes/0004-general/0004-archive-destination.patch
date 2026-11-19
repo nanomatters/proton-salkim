@@ -1,0 +1,30 @@
+From: Kristof Imeri <kristof@lanth.me>
+Date: Thu, 19 Nov 2026 13:49:54 +0100
+Subject: [PATCH] Resolve archive destinations at install time.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/88792f42d6d8aa1707ecf481ed1583c815626191
+
+---
+diff --git a/util.py b/util.py
+index f2c9740e2..62144d395 100644
+--- a/util.py
++++ b/util.py
+@@ -918,6 +918,8 @@ def install_battleye_runtime() -> None:
+
+
+-def install_all_from_tgz(url: str, path: StrPath = os.getcwd()) -> None:
++def install_all_from_tgz(url: str, path: Optional[StrPath] = None) -> None:
+     """Install all files from a downloaded tar.gz"""
++    if path is None:
++        path = os.getcwd()
+     config.path.cache_dir.mkdir(parents=True, exist_ok=True)
+
+@@ -934,6 +936,8 @@ def install_all_from_tgz(url: str, path: StrPath = os.getcwd()) -> None:
+
+
+-def install_from_zip(url: str, filename: str, path: StrPath = os.getcwd()) -> None:
++def install_from_zip(url: str, filename: str, path: Optional[StrPath] = None) -> None:
+     """Install a file from a downloaded zip"""
++    if path is None:
++        path = os.getcwd()
+     if filename in os.listdir(path):
+         log.info(f'File "{filename}" found in "{path}"')
