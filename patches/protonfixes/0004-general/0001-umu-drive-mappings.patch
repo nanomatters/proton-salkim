@@ -1,0 +1,36 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Thu, 19 Nov 2026 17:00:14 -0500
+Subject: [PATCH] Preserve user drive mappings on UMU launches.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/0784159eebbb06f455c1e2967179777aca45fe63
+
+---
+diff --git a/utilities.py b/utilities.py
+index 41cd3118b..1d8a19c26 100644
+--- a/utilities.py
++++ b/utilities.py
+@@ -53,7 +53,7 @@ def _is_directory_empty(dir_path: str) -> bool:
+
+ def setup_mount_drives(func: Callable[[str, str, str], None]) -> None:
+     """Set up mount point drives for proton."""
+-    if os.environ.get('UMU_ID', ''):
++    if os.environ.get('UMU_ID') and os.environ.get('STEAM_COMPAT_DATA_PATH'):
+         drive_map = {
+             '/media': 'u:',
+             '/run/media': 'v:',
+@@ -61,9 +61,14 @@ def setup_mount_drives(func: Callable[[str, str, str], None]) -> None:
+             os.path.expanduser('~'): 'x:',  # Current user's home directory
+         }
+
+-        for directory in drive_map.keys():
++        dosdevices = os.path.join(os.environ['STEAM_COMPAT_DATA_PATH'], 'pfx', 'dosdevices')
++        for directory, drive in drive_map.items():
++            # Keep custom winecfg mappings, including disconnected drives.
++            link = os.path.join(dosdevices, drive)
++            if os.path.lexists(link) and (not os.path.islink(link) or os.readlink(link) != directory):
++                continue
+             if os.access(directory, os.R_OK) and not _is_directory_empty(directory):
+-                func('gamedrive', drive_map[directory], directory)
++                func('gamedrive', drive, directory)
+
+
+ def setup_frame_rate(env: dict, func: Callable[[dict, str, str, str], None]) -> None:
