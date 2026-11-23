@@ -1,0 +1,61 @@
+From: LarzVader <118484383+LarzVader@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:23:40 +0100
+Subject: [PATCH] Find an active display when XRandR has no primary.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/d087d712f588f708d74706a1cd2a84a12a60be65
+
+Accept signed offsets and skip resolution overrides when the query
+fails.
+
+---
+diff --git a/util.py b/util.py
+index 182e30795..f2c9740e2 100644
+--- a/util.py
++++ b/util.py
+@@ -826,8 +826,7 @@ def set_xml_options(
+
+
+ def get_resolution() -> Optional[tuple[int, int]]:
+-    """Returns screen res width, height using xrandr"""
+-    # Execute xrandr command and capture its output
++    """Prefer the active primary output, then the first active output."""
+     xrandr_bin = shutil.which('xrandr')
+
+     if not xrandr_bin:
+@@ -840,20 +839,24 @@ def get_resolution() -> Optional[tuple[int, int]]:
+         log.info('DISPLAY does not exist, skipping screen resolution determination')
+         return None
+
+-    xrandr_output = subprocess.check_output([xrandr_bin, '--current']).decode('utf-8')
+-
+-    # Find the line that starts with 'Screen   0:' and extract the resolution
+-    for line in xrandr_output.splitlines():
+-        if 'primary' in line:
+-            resolution = line.split()[3]
+-            width_height = resolution.split('x')
+-            offset_values = width_height[1].split('+')
+-            clean_resolution = width_height[0] + 'x' + offset_values[0]
+-            screenx, screeny = clean_resolution.split('x')
+-            return (int(screenx), int(screeny))
++    try:
++        output = subprocess.check_output([xrandr_bin, '--current']).decode(errors='replace')
++    except (OSError, subprocess.CalledProcessError) as error:
++        log.warn(f'Could not query the display resolution: {error}')
++        return None
+
+-    # If no resolution is found, return default values or raise an exception
+-    return (0, 0)  # or raise Exception('Resolution not found')
++    # Gamescope can expose a single Xwayland output without a primary flag.
++    fallback = None
++    for line in output.splitlines():
++        match = re.match(r'^\S+\s+connected\s+(primary\s+)?([1-9]\d*)x([1-9]\d*)[+-]\d+[+-]\d+\b', line)
++        if not match:
++            continue
++        resolution = int(match[2]), int(match[3])
++        if match[1]:
++            return resolution
++        if fallback is None:
++            fallback = resolution
++    return fallback
+
+
+ def read_dxvk_conf(cfp: TextIOWrapper) -> Generator[str, None, None]:
