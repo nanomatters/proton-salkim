@@ -144,6 +144,10 @@ def make_default_pfx(default_pfx_dir, dist_dir, arm64):
 
     filter_registry(os.path.join(default_pfx_dir, 'user.reg'))
     filter_registry(os.path.join(default_pfx_dir, 'system.reg'))
+    for service_hive in ('userlocalsystem.reg', 'userlocalservice.reg', 'usernetworkservice.reg'):
+        filename = os.path.join(default_pfx_dir, service_hive)
+        if os.path.exists(filename):
+            filter_registry(filename)
 
 if __name__ == '__main__':
     import sys
