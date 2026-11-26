@@ -1,0 +1,20 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Thu, 26 Nov 2026 15:08:56 -0500
+Subject: [PATCH] Keep Age of Wonders restorable on Wayland.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/1538c41280729fb766f1da2bccd33a6da7833d4a
+
+Preserve the existing codec setup and any explicit focus setting.
+
+---
+diff --git a/gamefixes-steam/61500.py b/gamefixes-steam/61500.py
+index 2ecabc91c..d169a6059 100755
+--- a/gamefixes-steam/61500.py
++++ b/gamefixes-steam/61500.py
+@@ -6,2 +6,7 @@ from protonfixes import util
+ def main() -> None:
+     util.protontricks('icodecs')
++
++    # Losing focus hides the only window that could restore the game.
++    env = util.protonmain.g_session.env
++    if env.get('WINE_GRAPHICS_DRIVER') == 'wayland':
++        env.setdefault('WAYLANDDRV_FOCUS_LOSS', '0')
