@@ -1,0 +1,29 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Sat, 28 Nov 2026 15:11:30 -0500
+Subject: [PATCH] Default Company of Heroes 2 to 120 Hz.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/a863e779cc2a7ee7ad63d09cea7d52f223c29ea8
+
+Check the launch command and arguments appended by Steam for an explicit
+refresh rate.
+
+---
+diff --git a/gamefixes-steam/231430.py b/gamefixes-steam/231430.py
+index 0f0d35209..15204969e 100644
+--- a/gamefixes-steam/231430.py
++++ b/gamefixes-steam/231430.py
+@@ -1,4 +1,6 @@
+ """Company Of Heroes 2"""
+
++import sys
++
+ from protonfixes import util
+
+@@ -7,2 +9,8 @@ def main() -> None:
+     # Needed to fix multiplayer desync
+     util.protontricks('ucrtbase2019')
++
++    # Above 120 Hz the main menu can stay hidden behind the splash screen.
++    args = sys.argv[3:] + util.protonmain.g_session.cmdlineappend
++    if not any(arg.lower().partition('=')[0] == '-refresh' for arg in args):
++        util.append_argument('-refresh')
++        util.append_argument('120')
