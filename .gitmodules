@@ -86,7 +86,8 @@
 	url = https://github.com/KhronosGroup/OpenXR-SDK
 [submodule "dxvk-nvapi"]
 	path = dxvk-nvapi
-	url = https://github.com/jp7677/dxvk-nvapi
+	url = https://github.com/nanomatters/dxvk-nvapi-salkim.git
+	branch = salkim
 [submodule "vkd3d"]
 	path = vkd3d
 	url = https://gitlab.winehq.org/wine/vkd3d
