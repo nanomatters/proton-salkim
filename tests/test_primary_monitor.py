@@ -295,19 +295,25 @@ class PrimaryMonitorTests(unittest.TestCase):
             {"name": "DP-2", "connected": True, "enabled": True, "priority": 2},
             {"name": "DP-3", "connected": True, "enabled": True, "priority": 1}]})
 
-    def test_kde_direct_query_unchanged(self):
+    def test_kde_direct_query_ignores_qt_platform(self):
         self.kde()
+        self.env.update(QT_QPA_PLATFORM="xcb", WAYLAND_DISPLAY="wayland-1")
         self.assertEqual(self.detect(), "DP-3")
         self.assertEqual(self.run.call_args.args[0], ["/usr/bin/kscreen-doctor", "-j"])
+        query_env = self.run.call_args.kwargs["env"]
+        self.assertNotIn("QT_QPA_PLATFORM", query_env)
+        self.assertEqual(query_env["WAYLAND_DISPLAY"], "wayland-1")
+        self.assertEqual(self.env["QT_QPA_PLATFORM"], "xcb")
         self.log.assert_called_once_with("Using Plasma primary monitor DP-3")
 
-    def test_kde_host_query_unchanged(self):
+    def test_kde_host_query_unsets_steams_qt_platform(self):
         self.kde()
+        # The host can have an override even when the game has none.
         self.executables = {"steam-runtime-launch-client": "/runtime/steam-runtime-launch-client"}
         self.assertEqual(self.detect(), "DP-3")
         self.assertEqual(self.run.call_args.args[0],
-                         ["/runtime/steam-runtime-launch-client", "--alongside-steam", "--",
-                          "/usr/bin/kscreen-doctor", "-j"])
+                         ["/runtime/steam-runtime-launch-client", "--alongside-steam",
+                          "--unset-env=QT_QPA_PLATFORM", "--", "/usr/bin/kscreen-doctor", "-j"])
 
     def test_kde_full_session_still_works(self):
         self.kde()

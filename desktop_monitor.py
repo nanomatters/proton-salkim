@@ -111,17 +111,23 @@ def setup_primary_monitor(env, log):
     else:
         return
 
+    query_env = env
     launcher = shutil.which("steam-runtime-launch-client", path=env.get("PATH"))
     if launcher:
-        command = [launcher, "--alongside-steam", "--", "/usr/bin/" + command[0], *command[1:]]
+        # The host kscreen-doctor inherits Steam's Qt backend even if the game has no override.
+        options = ["--unset-env=QT_QPA_PLATFORM"] if desktop == "KDE" else []
+        command = [launcher, "--alongside-steam", *options, "--", "/usr/bin/" + command[0], *command[1:]]
     else:
         executable = shutil.which(command[0], path=env.get("PATH"))
         if not executable:
             return
         command = [executable, *command[1:]]
+        if desktop == "KDE" and "QT_QPA_PLATFORM" in env:
+            query_env = env.copy()
+            del query_env["QT_QPA_PLATFORM"]
 
     try:
-        result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
+        result = subprocess.run(command, env=query_env, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, text=True, timeout=2, check=True)
         monitors = parse(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
