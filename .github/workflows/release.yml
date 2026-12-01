@@ -1,8 +1,6 @@
 name: Release
 
 on:
-  release:
-    types: [ published ]
   push:
     tags:
       - 'wineland-*'
@@ -50,14 +48,12 @@ jobs:
       with:
         fetch-depth: 0
         fetch-tags: true
-    - name: Create release if needed
-      id: create
-      if: github.event_name == 'push'
+    - name: Create draft release if needed
       shell: bash
       run: |
         if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
           gh release create "$GITHUB_REF_NAME" \
-            --latest \
+            --draft \
             --title "$GITHUB_REF_NAME" \
             --notes-from-tag \
             --verify-tag

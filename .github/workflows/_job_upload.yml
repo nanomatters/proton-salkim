@@ -26,14 +26,17 @@ jobs:
         with:
           name: ${{ matrix.file }}
 
-      - name: Upload ${{ matrix.file }} to release
+      - name: Upload ${{ matrix.file }} to draft release
         shell: bash
-        run: >-
-          gh
-          --repo "${{ github.server_url }}/${{ github.repository }}"
-          release upload
-          ${{ inputs.version }}
-          ${{ matrix.file }}
-          --clobber
+        run: |
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          draft=$(gh release view "$RELEASE_TAG" --repo "$repo" --json isDraft --jq .isDraft)
+          if [[ $draft != true ]]; then
+            echo "Release $RELEASE_TAG is already published." >&2
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" "$ASSET" --repo "$repo" --clobber
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.version }}
+          ASSET: ${{ matrix.file }}
