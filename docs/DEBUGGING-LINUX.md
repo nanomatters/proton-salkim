@@ -31,7 +31,7 @@ Experimental), click on a cog and select properties.
 available.
 
 For instruction on how to make a custom debug build see
-[README.md#debug-builds](../README.md#debug-builds).
+[Proton's debug build instructions](../README_PROTON.md#debug-builds).
 
 
 Attaching A Debugger
