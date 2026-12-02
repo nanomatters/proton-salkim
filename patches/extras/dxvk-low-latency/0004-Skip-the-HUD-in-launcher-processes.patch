@@ -1,0 +1,57 @@
+Subject: [PATCH] hud: Apply the shared HUD process filter
+
+Use the process check shared with regular DXVK in both HUD factories.
+
+diff --git a/src/dxgi/dxgi_hud.cpp b/src/dxgi/dxgi_hud.cpp
+index 17313aa..94fd88b 100644
+--- a/src/dxgi/dxgi_hud.cpp
++++ b/src/dxgi/dxgi_hud.cpp
+@@ -9,2 +9,3 @@
+ #include "../dxvk/hud/dxvk_hud_info.h"
++#include "../dxvk/hud/dxvk_hud_process.h"
+
+@@ -18,2 +19,5 @@ namespace dxvk {
+           int32_t                 fpsLowsWindow) {
++    if (hud::isProcessExcluded())
++      return nullptr;
++
+     std::string configString = env::getEnvVar("DXVK_HUD");
+diff --git a/src/dxvk/hud/dxvk_hud.cpp b/src/dxvk/hud/dxvk_hud.cpp
+index a93fedf..aa7c3f5 100644
+--- a/src/dxvk/hud/dxvk_hud.cpp
++++ b/src/dxvk/hud/dxvk_hud.cpp
+@@ -2,2 +2,3 @@
+ #include "dxvk_hud_info.h"
++#include "dxvk_hud_process.h"
+ #include "../dxvk_presenter.h"
+@@ -111,2 +112,5 @@ namespace dxvk::hud {
+     const Rc<Presenter>&      presenter) {
++    if (isProcessExcluded())
++      return nullptr;
++
+     return new Hud(device, lowLatencyDevice, presenter);
+diff --git a/src/util/util_env.cpp b/src/util/util_env.cpp
+index b6a2599..c9cb26f 100644
+--- a/src/util/util_env.cpp
++++ b/src/util/util_env.cpp
+@@ -93,11 +93,11 @@ namespace dxvk::env {
+ #if defined(_WIN32)
+-    std::vector<WCHAR> exePath;
+-    exePath.resize(MAX_PATH + 1);
+-
+-    DWORD len = ::GetModuleFileNameW(NULL, exePath.data(), MAX_PATH);
+-    if (!len || len == MAX_PATH)
+-      return "";
+-    exePath.resize(len + 1);
+-
+-    return str::fromws(exePath.data());
++    std::vector<WCHAR> exePath(MAX_PATH);
++    for (;;) {
++      DWORD len = ::GetModuleFileNameW(nullptr, exePath.data(), exePath.size());
++      if (!len)
++        return "";
++      if (len < exePath.size())
++        return str::fromws(exePath.data());
++      exePath.resize(2 * exePath.size());
++    }
+ #elif defined(__linux__)

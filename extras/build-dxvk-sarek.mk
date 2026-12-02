@@ -28,7 +28,9 @@ $(eval $(call rules-meson,dxvk-sarek,i386,windows))
 $(eval $(call rules-meson,dxvk-sarek,x86_64,windows))
 $(eval $(call rules-meson,dxvk-sarek,arm64ec,windows))
 
-$(OBJ)/.dxvk-sarek-post-source:
+$(OBJ)/.dxvk-sarek-post-source: patches-source
+	cp "$(SRCDIR)/dxvk/src/dxvk/hud/dxvk_hud_process.h" "$(DXVK_SAREK_SRC)/src/dxvk/hud/"
+	$(foreach p,$(sort $(wildcard $(SRC)/patches/extras/dxvk-sarek/*.patch)),patch -d $(DXVK_SAREK_SRC) -Np1 -i $(PATCHES_SRC)/extras/dxvk-sarek/$(notdir $(p)) &&) true
 	sed -re 's#@VCS_TAG@#$(shell git -C $(SRCDIR)/extras/dxvk-sarek describe --always --abbrev=15 --dirty=0)#' \
 	    $(SRCDIR)/extras/dxvk-sarek/version.h.in > $(DXVK_SAREK_SRC)/version.h.in
 	mkdir -p $(DST_LIBDIR)/wine/dxvk-sarek

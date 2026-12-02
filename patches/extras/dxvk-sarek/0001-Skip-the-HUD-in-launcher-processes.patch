@@ -1,0 +1,41 @@
+Subject: [PATCH] hud: Apply the shared HUD process filter
+
+Use the process check shared with regular DXVK before creating the HUD.
+
+diff --git a/src/dxvk/hud/dxvk_hud.cpp b/src/dxvk/hud/dxvk_hud.cpp
+index 12ef191..d593337 100644
+--- a/src/dxvk/hud/dxvk_hud.cpp
++++ b/src/dxvk/hud/dxvk_hud.cpp
+@@ -4,2 +4,3 @@
+ #include "dxvk_hud.h"
++#include "dxvk_hud_process.h"
+
+@@ -78,2 +79,5 @@ namespace dxvk::hud {
+   Rc<Hud> Hud::createHud(const Rc<DxvkDevice>& device) {
++    if (isProcessExcluded())
++      return nullptr;
++
+     return new Hud(device);
+diff --git a/src/util/util_env.cpp b/src/util/util_env.cpp
+index 7e93593..bdeffeb 100644
+--- a/src/util/util_env.cpp
++++ b/src/util/util_env.cpp
+@@ -76,9 +76,11 @@ namespace dxvk::env {
+ #if defined(_WIN32)
+-    std::vector<WCHAR> exePath;
+-    exePath.resize(MAX_PATH + 1);
+-
+-    DWORD len = ::GetModuleFileNameW(NULL, exePath.data(), MAX_PATH);
+-    exePath.resize(len);
+-
+-    return str::fromws(exePath.data());
++    std::vector<WCHAR> exePath(MAX_PATH);
++    for (;;) {
++      DWORD len = ::GetModuleFileNameW(nullptr, exePath.data(), exePath.size());
++      if (!len)
++        return "";
++      if (len < exePath.size())
++        return str::fromws(exePath.data());
++      exePath.resize(2 * exePath.size());
++    }
+ #elif defined(__linux__)
