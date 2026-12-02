@@ -34,6 +34,7 @@ $(OBJ)/.dxvk-low-latency-source: $(OBJ)/.dxvk-source
 
 $(OBJ)/.dxvk-low-latency-post-source: patches-source
 	rsync --exclude .git -Oar --delete "$(DXVK_SRC)/subprojects/libdisplay-info/" "$(DXVK_LOW_LATENCY_SRC)/subprojects/libdisplay-info/"
+	cp "$(SRCDIR)/dxvk/src/dxvk/hud/dxvk_hud_process.h" "$(DXVK_LOW_LATENCY_SRC)/src/dxvk/hud/"
 	$(foreach p,$(shell find $(PATCHES_SRC)/extras/dxvk-low-latency/ -name "*.patch" | sort),patch -d $(DXVK_LOW_LATENCY_SRC) -Np1 -i $(p) &&) true
 	sed -re 's#@VCS_TAG@#$(shell git -C $(SRCDIR)/extras//dxvk-low-latency describe --always --abbrev=15 --dirty=0)#' \
 	    $(SRCDIR)/extras/dxvk-low-latency/version.h.in > $(DXVK_LOW_LATENCY_SRC)/version.h.in
