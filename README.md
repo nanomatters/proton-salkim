@@ -1,464 +1,189 @@
 ![Proton Wineland](wineland-banner.png)
 
-What is Proton Wineland?
--------------------------
+# What is Proton Wineland?
 
-Proton Wineland (aka Salkim) is a Proton distribution for running Windows
-games and applications on Linux. It develops fixes across Wine, DXVK,
-VKD3D-Proton, Mesa/RADV, and the Proton runtime, covering compatibility,
-rendering, audio, input, and performance.
+Proton Wineland (also called Salkim) is a Proton distribution for running Windows games and applications on Linux.
+The project started with native Wayland support. When a problem crosses component
+boundaries, the work follows it into Wine, DXVK, VKD3D-Proton, Mesa or the Linux
+kernel. Improvements are tested in the games and applications that exposed them.
 
-Proton Wineland aims to solve Linux gaming problems through complete solutions
-rather than accumulating hacks and workarounds for individual games. Its goal
-is to address issues that are genuinely solvable when the necessary time and
-care are invested.
+For a build and its changes, see the [Wineland releases](https://github.com/nanomatters/proton-salkim/releases).
+For launch options, jump to the [environment variable reference](#environment-variables).
 
-The project started with native Wayland support. That remains an important
-part of the work, but its scope now includes many other improvements. When
-a problem crosses component boundaries, the work follows it into the relevant
-parts of the stack, including the Linux kernel where necessary.
+## What does Proton Wineland offer?
 
-Improvements are tested in the workloads that exposed them. Their benefit
-elsewhere depends on the application and system.
+| Guide | What you will find |
+| --- | --- |
+| <a name="how-do-i-activate-the-wayland-features"></a><a name="how-is-the-initial-monitor-selected"></a><a name="how-does-audio-hotplug-work"></a>[Desktop, audio and controllers](docs/DESKTOP.md) | Native Wayland, game launchers, fullscreen, HDR, Steam overlays and monitor selection. PipeWire follows audio device changes and supports USB DualSense haptics in compatible games. |
+| <a name="how-do-i-use-the-bundled-radv-driver"></a><a name="do-i-need-the-salkim-kernel"></a>[Graphics and the optional kernel](docs/GRAPHICS_AND_KERNEL.md) | The bundled AMD Vulkan driver, texture streaming in games such as Control Resonant, AMD user queues and Windows I/O completion ports. |
+| <a name="how-are-upscaler-upgrades-managed"></a><a name="how-do-i-use-optiscaler-nightlies"></a>[Upscalers and frame generation](docs/UPSCALERS.md) | How to share newer FSR, DLSS and XeSS libraries between games, see which version is running, or use OptiScaler. |
+| <a name="how-do-i-enable-the-hud-with-proton_hud"></a><a name="what-do-the-presentation-latency-readings-measure"></a>[Performance HUD](docs/HUD.md) | FPS, frame pacing, hardware readings and presentation latency in Direct3D games. |
+| <a name="which-one-is-the-correct-name-wineland-or-salkim"></a><a name="is-it-experimental"></a><a name="how-is-artificial-intelligence-used"></a><a name="what-is-the-relationship-to-cachyos-proton"></a>[About the project](docs/PROJECT.md) | Where Wineland came from, why I also call it Salkim and how I use AI in development. |
 
+Wineland also includes work on controller discovery, Steam API overhead and
+video playback. Games using Wine's media stack can use Vulkan to decode H.264
+video on supported hardware.
 
-Which one is the correct name, Wineland or Salkim?
---------------------------------------------------
+<a name="original-proton-documentation"></a>
+For building Proton or using standard Valve options, see the [original Proton documentation](README_PROTON.md).
 
-Both are valid right now. There are two reasons for considering a rename.
-First, people often confuse Wineland with Wayland. Knowing that Wineland
-originated from Proton-CachyOS, some report Wayland-related issues to the
-CachyOS team even though they are using Wineland. I have also seen websites
-refer to Wayland as Wineland when discussing other Proton distributions,
-such as CachyOS or GE, that use Wayland work from Wineland/Salkim.
+<a name="how-do-i-save-global-and-per-game-settings"></a>
 
-Second, the project started with Wayland improvements in Wine but has grown
-far beyond that. Salkim, which means "bunch" in Turkish, as in "a bunch of
-grapes", seems to be a more suitable name.
+## How do I set an option?
 
-There has also been some pushback against the rename. Some people prefer
-Wineland because they think it sounds better. :)
-
-For now, I haven't made a complete switch. I use the Salkim suffix for each
-modified component. The Proton distribution is still called Wineland, while
-I use Salkim for the project as a whole.
-
-
-What does Proton Wineland offer?
---------------------------------
-
-- **Wayland desktops and launchers.** Native Wayland support is enabled by
-  default, with work on Chromium/CEF launchers, fullscreen and borderless
-  windows, Alt+Tab, multiple monitors, mixed scaling, and mouse and keyboard
-  handling. This includes launchers such as Battle.net, Ubisoft Connect,
-  Rockstar Games Launcher, and the Windows Steam client.
-
-- **Rendering and desktop integration.** Support for overlays, popups, login
-  windows, and content rendered by another Windows process, along with tray
-  icons, application menus, HDR, and colour management where the desktop and
-  driver support them.
-
-- **Graphics and texture streaming.** Maintained DXVK and VKD3D-Proton builds,
-  plus an optional bundled RADV driver. RADV combines compatible sparse image
-  bindings to reduce mapping operations. Matching kernel support enables
-  further batching and avoids unnecessary waits on unrelated rendering.
-
-- **Runtime overhead and synchronization.** Fixes for repeated Steam API
-  initialization checks and controller discovery work, plus NTSync support
-  and optional kernel acceleration for Windows I/O completion ports.
-
-- **Video and media playback.** Compatibility work in Windows Media Foundation
-  and the supporting media components, including launcher and in-game video.
-  H.264 video in Wine's media stack uses Vulkan decoding when supported.
-
-- **Performance diagnostics.** A shared HUD for DXVK and VKD3D-Proton with
-  FPS, lows, hardware telemetry, renderer and driver information, presentation
-  mode, and presentation latency readings and graphs where supported.
-
-Audio, input, synchronization, and rendering improvements are useful
-independently of native Wayland. Some features are automatic, some are opt-in,
-and some require capabilities from the driver, compositor, or kernel. The
-sections below explain those differences.
-
-
-Is it experimental?
--------------------
-
-Yes, but "experimental" does not mean inherently unstable. Proton Wineland
-takes a different approach from the usual pattern of relying on environment
-variables, command line parameters, and Wine workarounds for individual
-titles.
-
-Where possible, it aims to solve the underlying problem in a durable way. This
-does not mean the project has no bugs, including in newly added areas, but
-being experimental does not mean deliberately sacrificing stability. In some
-situations, it may even be more stable than other Proton versions.
-
-
-How is artificial intelligence used?
-------------------------------------
-
-AI tools are a regular part of Proton Wineland's development process. I use
-them to analyse logs, investigate problems, review changes, and help fix or
-generate code when I consider that appropriate.
-
-Before delivery, every commit goes through a review assisted by AI. I examine
-the findings and decide whether the suggested changes are technically sound
-and suitable for the project. When they are, I may let the AI modify the code
-and then review the result again.
-
-AI does not replace engineering judgement, testing, or responsibility for the
-code that is delivered. Used thoughtfully, however, it is a valuable software
-development tool that can accelerate investigation and help identify problems
-that might otherwise be missed.
-
-
-How do I activate the Wayland features?
-----------------------------------------
-
-Native Wayland is selected by default when a Wayland session is available,
-through `PROTON_ENABLE_WAYLAND=1`. Games and supporting applications use it
-automatically in that session.
-
-
-How does audio hotplug work?
----------------------------
-
-Native PipeWire audio is enabled by default. Wine tracks playback and capture
-devices, their identities, and changes to the desktop's default devices while
-the application is running. It exposes those changes through Windows audio
-device notifications and can rediscover endpoints after a PipeWire restart.
-
-USB DualSense and DualSense Edge support includes associating the controller's
-HID and audio interfaces so games can find the audio endpoint used for
-haptics. The game must support that feature. This does not add audio haptics
-over Bluetooth.
-
-To use the PulseAudio/ALSA path instead, set:
+For one game, open **Properties** in Steam and enter the setting in **Launch Options**.
+For example, this enables automatic upscaler upgrades for that game.
 
 ```sh
-PROTON_USE_PIPEWIRE=0 %command%
+PROTON_UPSCALER_UPGRADE=1 %command%
 ```
 
-Remove the option to restore the default. An explicit `WINE_AUDIO_DRIVER`
-override takes precedence over the fallback selection.
-
-
-How do I use the bundled RADV driver?
-------------------------------------
-
-For AMD Vulkan games, set this launch option:
-
-```sh
-PROTON_RADV=1 %command%
-```
-
-This selects the private `radv-salkim` build for that launch without replacing
-your system driver or OpenGL libraries. GPUs from other vendors continue to use
-their existing Vulkan drivers. Standard x86-64 builds include both 64-bit and
-32-bit RADV libraries. The bundled driver is not available on ARM64.
-
-The driver is built from the project's Mesa branch, based on upstream
-development with additional fixes and optimizations. It can differ from your
-distribution's stable Mesa version. Remove `PROTON_RADV=1` to use your system
-Vulkan driver again.
-
-Sparse image binding coalescing works with ordinary supported kernels. The
-additional batch mapping, reduced synchronization, UserQ paths require matching
-amdgpu capabilities. RADV checks the interface and advertised features at
-startup rather than relying on a kernel name or version. Without that support,
-it uses the standard per-operation mapping path. No custom kernel is required
-to use the bundled RADV driver.
-
-
-Do I need the Salkim kernel?
----------------------------
-
-No. Proton Wineland works with supported distribution kernels. The separately
-maintained [Salkim kernel](https://github.com/nanomatters/kernel-salkim)
-provides additional interfaces for some optimizations:
-
-- **amdgpu sparse mapping:** batch several mappings into one ioctl and use
-  completed sparse dependencies to avoid unnecessary rendering waits.
-- **NTSync I/O completion ports:** accelerate completion-port operations used
-  by Windows applications for asynchronous work.
-
-These are separate capabilities. RADV checks for its mapping interface, and
-Wine probes for the NTSync IOCP extension. Ordinary NTSync support does not
-imply IOCP acceleration. When that extension is absent, completion ports
-remain managed by wineserver. If NTSync itself is unavailable, Wine uses its
-other synchronization paths.
-
-Using the bundled RADV driver does not install a kernel or turn on AMD user
-queues. Kernel-specific optimizations are selected only when their required
-interfaces are available.
-
-
-How is the initial monitor selected?
-------------------------------------
-
-At launch, Proton reads KDE's or GNOME's configured primary monitor, niri's
-focused monitor, or COSMIC's preferred display for X11 games. COSMIC's
-preference is reused for native Wayland games. This does not switch them to
-Xwayland. The query runs once, does not change desktop settings, and leaves
-Wine's default unchanged if the desktop is unsupported or no unambiguous
-answer is available.
-
-An explicit `WAYLANDDRV_PRIMARY_MONITOR` always takes precedence, for example:
-
-```sh
-WAYLANDDRV_PRIMARY_MONITOR=DP-2 %command%
-```
-
-
-How do I save global and per-game settings?
--------------------------------------------
-
-Create `~/.config/proton/config.ini` (or `$XDG_CONFIG_HOME/proton/config.ini`).
-See the [sample configuration](config.sample.ini) for examples.
+To save settings, create `~/.config/proton/config.ini`. If you set an absolute
+`XDG_CONFIG_HOME`, Proton reads `$XDG_CONFIG_HOME/proton/config.ini` instead.
+This example shows the HUD in all games and enables upgrades only in The Witcher 3.
 
 ```ini
 [global]
 PROTON_HUD = 3
 
 [steam:292030]
-PROTON_HUD = 4
+PROTON_UPSCALER_UPGRADE = 1
 ```
 
-Game settings override `[global]`. Explicit launch environment variables take
-precedence over their saved values. Non-Steam launchers can use `[umu:<UMU_ID>]`.
+An explicit launch variable wins over the game's section. The game's section
+wins over `[global]`. For a launcher that supplies a specific `UMU_ID`, use
+`[umu:<UMU_ID>]`. Proton selects that section before trying a Steam App ID.
+See the [sample configuration](config.sample.ini).
 
+## Environment variables
 
-How are upscaler upgrades managed?
----------------------------------
+These tables cover Wineland settings and the options for the components it bundles.
+The default column describes a launch without a personal override. Some games have
+their own compatibility settings. Valve's standard switches, including `PROTON_LOG`
+and `PROTON_USE_WINED3D`, are in the [Proton runtime reference](README_PROTON.md#runtime-config-options).
 
-Upscaler upgrades are disabled by default. Set `PROTON_UPSCALER_UPGRADE=1`
-globally or per game to enable them.
+For settings with the `WINE_` prefix, see [Wine environment variables](#wine-environment-variables).
 
-On compatible AMD GPUs, enabling this installs the FSR provider and FidelityFX SDK
-selected by the bundled manifests. A progress window appears during
-download and extraction; installed components are reused under `~/.local/share/proton/components/`.
-FSR providers live in `fsr/<driver-version>/`; existing caches are migrated when safe.
-The FSR download fetches only the required sections of AMD's driver package when the server supports partial downloads.
-Wine upgrades older compatible game SDKs and keeps newer or unrecognised ones.
-On supported NVIDIA GPUs, DLSS libraries are also downloaded automatically and
-shared between games. NVIDIA’s installed NGX runtime remains in use.
-XeSS libraries are downloaded and shared on compatible Intel, AMD and NVIDIA GPUs.
-Downloads use disk space beside the component cache. Choose **Skip updates** to
-continue launching without further downloads. If an update fails, Proton reuses
-a complete verified cached release when available.
-Proton keeps the three most recently selected releases per component. Releases
-used during the current boot are protected; extra copies are pruned after reboot.
-Game files are left untouched. 7-Zip is downloaded if missing.
-Cached components are checksum-verified on each enabled launch.
-Explicit `WINE_*_PROVIDER` paths still take precedence.
+### Upscalers and indicators
 
-Lite is selected by default on supported RDNA 2/3/3.5 iGPU-only systems.
-Use `WINE_FSR4_LITE=1` to request Lite elsewhere, or `=0` to disable that default.
-Explicit `WINE_FSR4_PROVIDER` paths leave model selection to the user. Select FSR and frame generation in the game's settings as usual.
+| Variable | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `PROTON_UPSCALER_UPGRADE` | `0` or `1` | Off | Downloads and shares the selected FSR, FidelityFX, DLSS and XeSS components on compatible hardware. |
+| `PROTON_UPSCALER_INFO` | `0` or `1` | Off | Shows the vendor indicators for FSR and DLSS when available. Works independently of upgrades. |
+| `PROTON_MLFG_UPGRADE` | `0` or `1` | Automatic on hardware with native FP8 | Requests or disables AMD's machine learning frame generation upgrade when a provider is active. The game must support frame generation. |
+| `DXIL_SPIRV_CONFIG` | `wmma_rdna3_workaround` for legacy FSR | Off | Enables the older RDNA 3 shader workaround for FSR providers that expect FP8. Current INT8 providers work without it. |
+| `PROTON_USE_OPTISCALER` | `0`, `1`, stable version, `nightly` or `nightly-YYYYMMDD` | Off | Enables OptiScaler and prepares its dependencies. Use `1` for the default stable release. |
+| `PROTON_OPTISCALER_CONFIG` | `Section.Key=Value` | No overrides | Sets existing options in `OptiScaler.ini`. |
+| `PROTON_OPTISCALER_NAME` | DLL filename | `dxgi.dll` | Chooses the proxy DLL name Wine uses to load OptiScaler. |
 
+### Desktop and overlays
 
-Set `PROTON_UPSCALER_INFO=1` to show the available FSR and DLSS upscaling and
-frame-generation indicators, independently of component upgrades.
-XeSS indicators are not included.
+| Variable | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `PROTON_ENABLE_WAYLAND` | `0` or `1` | On in a Wayland session | Selects Wine's native Wayland driver. Use `0` to run through X11 or Xwayland. |
+| `WAYLANDDRV_PRIMARY_MONITOR` | Output name such as `DP-2` | Desktop preference when available | Sets the initial primary output for Wine on Wayland. |
+| `PROTON_WAYLAND_CURSOR_SCALE` | `0.25` to `8.0` | `1.0` | Scales Wine bitmap cursors. A game that draws its own cursor controls its size. |
+| `PROTON_WAYLAND_STEAM_OVERLAY` | `0` or `1` | On for eligible Steam games on Wayland | Enables the Linux Steam overlay bridge. Use `0` to disable the Steam overlay for that launch. |
+| `PROTON_WAYLAND_OPENGL_OVERLAY` | `0` or `1` | Off | Adds the experimental OpenGL bridge when the Steam overlay is enabled. |
+| `PROTON_NATIVE_STEAM` | `0` or `1` | Off | Runs the Windows Steam client under Wine. Also disables the Linux Steam overlay bridge. |
+| `WINELAND_VK_TRANSLATE_DEBUG` | `0` or `1` | Off | Logs activity from the Wayland overlay bridge. Use with `PROTON_LOG=1`. |
+| `WAYLANDDRV_DIRECT_TOPLEVEL` | `0` or `1` | Off | Tries a simpler presentation path for eligible fullscreen Vulkan games. The compositor decides whether to use direct scanout. |
+| `PROTON_WAYLAND_SLICING` | `0` or `1` | On | Lets Wine show separate visible regions of a shared window buffer. Use `0` to test the single surface path. |
+| `PROTON_NO_WM_DECORATION` | `0` or `1` | Off | Suppresses window manager decorations. |
+| `WAYLANDDRV_SSD` | `0` or `1` | Allowed | Use `0` to disable compositor decorations for Wine windows on Wayland. |
+| `WAYLANDDRV_SHORTCUT_INHIBIT` | `0` or `1` | Off | Allows Wine to ask the compositor to inhibit desktop shortcuts while the game grabs input. |
+| `WAYLANDDRV_FOCUS_LOSS` | `0` or `1` | On | Use `0` to suppress the normal window focus loss handling when the keyboard leaves a Wine surface. |
+| `DXVK_HDR` | `0`, `1` or unset | Desktop detection | Requests HDR with `1` or disables it in DXVK with `0`. A working HDR display path is still required. |
+| `DXVK_NO_HDR` | `1` or unset | Desktop detection | Disables HDR reporting on Wayland. `DXVK_HDR=1` takes precedence. |
 
+### Graphics, HUD and frame pacing
 
-How do I enable the HUD with PROTON_HUD?
----------------------------------------
+| Variable | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `PROTON_RADV` | `0` or `1` | System Vulkan drivers | Selects Wineland's bundled RADV for AMD on supported x86 packages. |
+| `AMD_USERQ` | `0` or `1` | Automatic in bundled RADV | Use `0` to select kernel queues. With `1` RADV still checks support for each engine. |
+| `PROTON_HUD` | `0` or `1` to `5`, optionally followed by HUD items | Off | Shows a performance preset. Append `,hide` to start hidden. |
+| `DXVK_HUD` | Comma separated HUD items, `0`, `1` or `full` | Generated from the Proton preset if set | Selects HUD items directly and takes precedence over `PROTON_HUD`. |
+| `PROTON_FRAME_RATE` | FPS, `0` for the default or `-1` to disable | Unset | Sets a frame limit for DXVK and VKD3D-Proton. |
+| `DXVK_FRAME_RATE` | FPS | Unset | Takes first priority for the shared frame limit. |
+| `VKD3D_FRAME_RATE` | FPS | Unset | Takes priority over `PROTON_FRAME_RATE` when `DXVK_FRAME_RATE` is unset. |
+| `PROTON_DXVK_LOWLATENCY` | `0` or `1` | Off | Selects the bundled DXVK Low Latency build when available. |
+| `PROTON_DXVK_SAREK` | `0` or `1` | Automatic on older Vulkan hardware | Selects the bundled DXVK Sarek build when available. |
+| `PROTON_D7VK_DDRAW` | `0` or `1` | Off | Uses D7VK for 32 bit DirectDraw when included in the build. |
+| `PROTON_LOCAL_SHADER_CACHE` | `0` or `1` | Off | Places shader caches in the game's Steam shader cache directory when the launcher supplies one. |
+| `DXVK_CONFIG` | DXVK option string | Renderer defaults | Wineland supports `d3d11.computeCbvAsSsbo = True` for testing Direct3D 11 compute issues with descriptor heaps. |
+| `VKD3D_CONFIG` | Comma separated flags | Renderer and driver defaults | Wineland supports `no_nv_heap_cbv_bda` to disable its NVIDIA compute workaround. See the [graphics guide](docs/GRAPHICS_AND_KERNEL.md#nvidia-descriptor-heaps). |
+| `DXVK_NVAPI_VKREFLEX` | `0` or `1` | Off | Loads the bundled Vulkan Reflex layer on NVIDIA when NVAPI is enabled. |
+| `ENABLE_VKBASALT` | `0` or `1` | Off | Enables the bundled vkBasalt Vulkan effects layer. |
+| `PYROVEIL` | `0` or `1` | Off | Enables the bundled PyroVeil Vulkan layer. |
+| `PYROVEIL_CONFIG` | Filename or absolute path | Layer default | Selects a PyroVeil configuration. Relative names refer to the bundled hacks directory. |
 
-Set a preset in Steam's launch options:
+### Audio, input and media
 
-```sh
-PROTON_HUD=3 %command%
-```
+| Variable | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `PROTON_USE_PIPEWIRE` | `0` or `1` | On | Selects native PipeWire. Use `0` to try PulseAudio followed by ALSA. |
+| `WINEALSA_CHANNELS` | Positive channel count or `0` | Device default | Sets a channel limit for Wine's ALSA driver. |
+| `WINEALSA_SPATIAL` | `0` or `1` | Off | Allows a wider input layout with an ALSA channel limit so Wine can downmix it. |
+| `PROTON_MMDEV_FAKE_EXCLUSIVE` | `0` or `1` | Off | Lets a game open a shared audio stream when it requests exclusive access. |
+| `PROTON_PREFER_SDL` | `0` or `1` | Off | Uses SDL for controller input and disables Steam Input and hidraw for that launch. |
+| `PROTON_USE_SDL` | `0` or `1` | Unset | Alias for `PROTON_PREFER_SDL`. If both are set, this one wins. |
+| `PROTON_NO_STEAMINPUT` | `0` or `1` | Off unless SDL input is forced | Disables Wine's Steam Input path. |
+| `PROTON_EMULATE_STEAMINPUT` | `0` or `1` | Off | Presents SDL controllers with a Steam Input virtual controller identity. |
+| `PROTON_SPOOF_STEAMINPUT_VIDPID` | `0` or `1` | Game dependent | Reports an Xbox 360 USB identity for Steam Input virtual controllers. |
+| `PROTON_USE_TABTIP` | `0` or `1` | Off | Starts Wine's touch keyboard helper with the desktop. |
+| `PROTON_USE_XALIA` | `0` or `1` | Automatic for supported windows on X11. Off on native Wayland. | Enables the Xalia controller interface for keyboard and mouse applications. |
+| `PROTON_ENABLE_HIDRAW` | `1` or a list of `0xVID/0xPID` pairs | Device detection | Requests direct hidraw access for the listed controllers or for all eligible controllers. |
+| `PROTON_DISABLE_HIDRAW` | `1` or a list of `0xVID/0xPID` pairs | Device and game dependent | Disables hidraw for the listed controllers or for all controllers. |
+| `PROTON_ENABLE_MEDIACONV` | `0` or `1` | Off unless requested | Enables Proton's media converter for games that need it. |
+| `PROTON_MEDIA_FORCE_GST` | `0` or `1` | Game dependent | Requests GStreamer for Media Foundation byte streams handled by Wine. |
+| `PROTON_GST_VIDEO_ORIENTATION` | GStreamer orientation such as `vertical-flip` | Video format | Overrides video orientation in Wine's GStreamer playback path. |
 
-| Level | Information |
-| --- | --- |
-| `1` | FPS, 1% and 0.1% lows, and window system. |
-| `2` | Adds GPU and CPU load, power, temperature, Proton and GPU driver versions, and the graphics API. |
-| `3` | Adds GPU and CPU clocks, VRAM usage, renderer version, and presentation mode. |
-| `4` | Adds presentation latency timings to level 3. |
-| `5` | All HUD elements except `systeminfo`, arranged on the left. |
+### Runtime and compatibility
 
-Levels 1 to 4 use centred horizontal rows, with window system information at
-the bottom. HDR, direct scanout (DSO), and VRR status appear when available.
+| Variable | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `PROTON_NO_NTSYNC` | `0` or `1` | Off | Use `1` to disable NTSync even when the kernel supports it. |
+| `PROTON_USE_WOW64` | `0` or `1` | Package and game dependent | Requests Wine's WoW64 mode for 32 bit applications on x86_64. |
+| `PROTON_USE_ARM64` | `0` or `1` | On when available on ARM64 | Selects the native ARM64 Wine binaries included in the package. |
+| `PROTON_NATIVE_AGS` | `0` or `1` | Off | Loads the game's native AMD GPU Services DLL with Wine's AMD driver interfaces. |
+| `PROTON_FORCE_NVAPI` | `0` or `1` | Game dependent | Forces NVAPI support, including on other vendors' drivers, for compatibility testing. |
+| `PROTON_NVIDIA_LIBS` | `0` or `1` | Off | Selects the bundled NVIDIA CUDA, NVENC, NVML and OptiX libraries together when available. |
+| `PROTON_NVIDIA_NVCUDA` | `0` or `1` | Off unless needed by NVENC or OptiX | Selects the bundled CUDA library. |
+| `PROTON_NVIDIA_NVENC` | `0` or `1` | Off | Selects the bundled NVIDIA video encoding library. |
+| `PROTON_NVIDIA_NVML` | `0` or `1` | On with the NVIDIA driver | Selects NVIDIA management library support. OptiX also requests it. |
+| `PROTON_NVIDIA_NVOPTIX` | `0` or `1` | Off | Selects the bundled NVIDIA OptiX library. |
+| `PROTON_NVIDIA_LIBS_NO_32BIT` | `0` or `1` | Off outside WoW64 mode | Skips the optional 32 bit NVIDIA libraries. WoW64 mode always skips them. |
+| `PROTON_HIDE_APU` | `0` or `1` | Game dependent | Makes AMD GPU Services report an integrated GPU without the APU flag. |
+| `PROTON_HIDE_INTEL_GPU` | `0` or `1` | Game dependent | Makes Wine report an AMD GPU identity in place of Intel's. |
+| `PROTON_HIDE_VANGOGH_GPU` | `0` or `1` | Game dependent | Makes Wine report a Radeon Vega identity for the Steam Deck GPU. |
+| `PROTON_CPU_TOPOLOGY` | CPU topology such as `8` | Host or game default | Overrides how many processors Wine reports to the game. |
+| `PROTON_HEAP_ZERO_MEMORY` | `0` or `1` | Off unless requested | Clears newly allocated Wine heap memory for applications that expect it. |
+| `PROTON_SET_STEAM_DRIVE` | `0` or `1` | Off | Maps the Steam installation to drive `T:`. |
+| `PROTON_DISCORD_BRIDGE` | `0` or `1` | Off | Starts the Discord bridge so a Windows game can publish activity to the Linux client. |
+| `PROTONFIXES_DISABLE` | Set or unset | Unset | Skips the Protonfixes game scripts. Remove the variable to restore them. |
+| `PROTON_ADD_CONFIG` | Comma separated compatibility flags | Unset | Adds launcher options such as `wow64` or `optiscaler`. |
 
-Press **Ctrl+Shift+O** to hide or show the HUD. Visibility updates once per
-second, including while hidden. The shortcut uses `DXVK_HUD`, whether set
-directly or generated by `PROTON_HUD`. An unset, empty or `0` value disables
-the shortcut. An empty HUD does not poll for visibility.
-Append `hide` to start with the HUD hidden, for example
-`PROTON_HUD=3,hide %command%`. Then press Ctrl+Shift+O to show it.
+### Wine environment variables
 
-This extends the existing DXVK HUD, which VKD3D-Proton also uses for Direct3D
-12 games. Wine samples CPU and GPU telemetry once per second in background
-threads when requested. Available readings depend on hardware, drivers, and
-permissions.
+| Variable | Values | Default | What it does |
+| --- | --- | --- | --- |
+| `WINE_AUDIO_DRIVER` | Ordered driver names such as `pulse,alsa` | Wine's driver selection | Overrides the order in which Wine tries audio drivers. |
+| `WINE_DLSS_PROVIDER` | Absolute Linux directory | Automatic when requested | Supplies NVIDIA DLSS libraries. |
+| `WINE_FFX_PROVIDER` | Absolute Linux directory | Automatic when requested | Supplies compatible FidelityFX SDK libraries. |
+| `WINE_FSR4_LITE` | `0` or `1` | Automatic on eligible AMD systems with only integrated graphics | Selects the Lite model with a compatible FSR 4 provider. An explicit provider leaves this choice to you. |
+| `WINE_FSR4_PROVIDER` | Absolute Linux file path | Automatic when requested | Supplies your own `amdxcffx64.dll`. |
+| `WINE_FULLSCREEN_FSR` | `0`, `1` or `lite` | Off | Enables spatial upscaling through Wine's fullscreen path. |
+| `WINE_FULLSCREEN_FSR_CUSTOM_MODE` | `WIDTHxHEIGHT` | Unset | Offers a custom render resolution for fullscreen scaling. |
+| `WINE_FULLSCREEN_FSR_MODE` | `ultra`, `quality`, `balanced` or `performance` | No single preset | Offers a resolution for the selected scaling ratio. |
+| `WINE_FULLSCREEN_FSR_STRENGTH` | Integer | `2` | Adjusts sharpening in Wine's fullscreen scaler. |
+| `WINE_HIDE_AMD_CPU` | `0` or `1` | On for selected games | Changes the CPU vendor reported to Windows applications on supported AMD systems. |
+| `WINE_HIDE_AMD_GPU` | `0` or `1` | Game dependent | Reports an NVIDIA GPU identity for compatibility with games that choose a different path on AMD. |
+| `WINE_WAYLAND_EDID` | `output:/path/to/edid` | Automatic | Supplies a monitor's binary EDID file. Separate multiple output and path pairs with commas. |
+| `WINE_WAYLAND_NO_SYNCOBJ` | Set or unset | Unset | Disables explicit synchronization for Wine's shared Wayland buffers. Remove the variable to restore automatic detection. |
+| `WINE_WMCLASS` | App identifier | Steam App ID when available | Supplies the fallback identifier Wine uses for its desktop window class or Wayland app ID. |
+| `WINE_XESS_PROVIDER` | Absolute Linux directory | Automatic when requested | Supplies Intel XeSS libraries. |
 
-The same HUD is available with `PROTON_DXVK_LOWLATENCY=1`. Its existing
-`renderlatency`, `jitter` and `latencydetails` items remain available
-alongside the Wineland HUD options.
-
-Append DXVK HUD options after the preset to customise it, for example:
-
-```sh
-PROTON_HUD=3,scale=1.25,-gpu.temp %command%
-```
-
-Levels 3 and 4 already show the Vulkan presentation mode, such as `FIFO`,
-`MAILBOX` or `IMMEDIATE`, in Direct3D 8 through 12 games. To add it to a lower
-preset:
-
-```sh
-PROTON_HUD=1,present.mode %command%
-```
-
-This shows the renderer's selected mode. The compositor may still control how
-frames reach the display. No latency telemetry is needed for this field.
-
-Add history graphs to a preset when investigating frame pacing, for example:
-
-```sh
-PROTON_HUD=4,fps.graph,latency.queue.graph,latency.display.graph %command%
-```
-
-Presentation graphs need the same timing support as the readings below.
-
-An explicit `DXVK_HUD` takes precedence. See the
-[DXVK HUD options](https://github.com/nanomatters/dxvk-salkim#hud)
-for individual metrics, layout, and appearance settings.
-
-### What do the presentation latency readings measure?
-
-`PROTON_HUD=4` adds these readings for DXVK and VKD3D-Proton when the driver
-and presentation stack support `VK_EXT_present_timing`. All four are displayed
-in milliseconds. They use three timestamps:
-
-- `T0` is recorded by us shortly before calling `vkQueuePresentKHR`. In
-  VKD3D-Proton this happens on the command queue's submission thread. Time queued
-  between the application's DXGI `Present()` call and that point is excluded.
-- `T1` is the Vulkan driver's `QUEUE_OPERATIONS_END` timestamp.
-- `T2` is the Vulkan driver's `FIRST_PIXEL_OUT` timestamp when available.
-
-The driver supplies the event timestamps through Vulkan presentation-timing
-reports. We do not take new timestamps when the reports arrive. A report
-arriving several frames later does not add to the measured latency. First
-pixel out means data leaving the presentation engine toward the display, not
-pixels already visible.
-
-The original timing source depends on the driver and presentation stack.
-Mesa's Wayland implementation gets first pixel out from the compositor's
-presentation feedback. On KWin's DRM backend this normally comes from the
-kernel page-flip completion timestamp for the frame containing the game's
-image, not a measurement of the display's pixel response. Other drivers can
-obtain timing differently.
-
-| HUD label | Calculation | Meaning |
-| --- | --- | --- |
-| Queue latency | `T1 - T0` | Submission work, dependency waits, and queued presentation work. |
-| Output latency | `T2 - T1` | Downstream presentation processing and waiting, which can include compositor work. |
-| Present latency | `T2 - T0` | Total of the two stages for the same frame. |
-| Output interval | `T2(current frame) - T2(previous frame)` | Spacing between consecutive frames reaching output. |
-
-Output interval can be lower than Present latency because several frames can
-be in flight. A frame can take 20 ms to reach output while frames emerge every
-8 ms. These readings do not measure total CPU or GPU rendering time or full
-input latency.
-
-If first pixel out is unavailable, the latency endpoint falls back to first
-pixel visible, then request dequeued. The last fallback does not confirm
-display output. Output interval stays unavailable without consecutive first
-pixel out measurements. Text refreshes every 500 ms using the latest valid
-readings, not an average. Individual fields may come from different frames.
-
-Wine disables presentation timing for surfaces eligible for its managed dmabuf
-path, including cross-process presentation. Those surfaces can show `--` even
-when the host driver supports the extension. This is a Wine presentation-path
-limitation rather than missing driver support.
-
-The configuration keywords remain `latency.queue`, `latency.display`,
-`latency.present`, and `latency.interval`. See the
-[measurement details and timeline](dxvk/README.md#presentation-latency-measurements).
-
-
-How do I use OptiScaler nightlies?
----------------------------------
-
-Use `PROTON_USE_OPTISCALER=1` for stable releases. For the latest official
-nightly, set this Steam launch option:
-
-```sh
-PROTON_USE_OPTISCALER=nightly %command%
-```
-
-To pin a specific nightly:
-
-```sh
-PROTON_USE_OPTISCALER=nightly-20260906 %command%
-```
-
-Nightlies are downloaded from
-[OptiScaler's official releases](https://github.com/optiscaler/OptiScaler-nightly/releases)
-and verified before installation. Updates are checked at launch, not during
-gameplay. Previous INI files are saved as `.ini.old`, and
-`PROTON_OPTISCALER_CONFIG` is reapplied. Switch back to `1` to use stable
-releases again.
-
-Nightlies also fetch the latest official NVIDIA Streamline runtime for the
-frame-generation combinations that require it. Its DLLs and licence notices
-are installed under `umu/OptiScaler/streamline` and use the shared DLSS
-directory directly. Private nightly libraries stay
-under `OptiScaler`. The entry DLL and INI stay in `umu`.
-
-Enabling OptiScaler also prepares its dependencies, even when
-`PROTON_UPSCALER_UPGRADE` is off. Stable releases use the shared XeSS and
-FidelityFX libraries. Nightlies use their bundled versions. On compatible AMD
-GPUs both can use the shared FSR 4 driver provider. Custom library paths are
-preserved.
-
-With an empty component cache, the default stable setup downloads about
-400 MB of shared libraries. A nightly downloads about 115 MB of shared DLSS
-libraries, in addition to the OptiScaler and Streamline archives. On compatible
-AMD GPUs, the FSR 4 provider adds about 470 MB with partial downloads or about
-1 GB if the full driver archive is needed. The DLSS discovery file uses about
-59 MB per OptiScaler prefix.
-
-The first Streamline download is the full SDK archive (currently about 276
-MB). The installed runtime is about 10 MB. Downloads are verified and cached,
-and a failed update keeps the previous installation without disabling
-OptiScaler. Stable OptiScaler installations do not fetch Streamline
-automatically.
-
-
-What is the relationship to CachyOS Proton?
--------------------------------------------
-
-Proton Wineland grew from CachyOS Proton and retains its build, integration,
-and runtime foundations. Development now spans independently maintained Wine,
-DXVK, VKD3D-Proton, and Mesa branches, as well as changes to the Proton
-runtime and build itself.
-
-Early on, Proton Wineland was regularly rebased onto the latest CachyOS
-branches. As its Wayland work expanded, rebasing the Wine component became
-increasingly difficult. Repeatedly resolving the growing number of conflicts
-began to destabilise the codebase, so Proton Wineland now maintains its Wine
-work independently and selectively picks compatible upstream and bleeding edge
-changes.
-
-An early possibility was contributing the Wineland changes directly to
-CachyOS. As the project grew in scope and followed its own technical
-direction, independent development became the better fit. This gives Proton
-Wineland room to pursue broader solutions when they can improve the Proton
-experience.
-
-CachyOS has its own development priorities and established relationships with
-the Wine development process. Proton Wineland complements that work with an
-independent focus. I have great respect for the CachyOS maintainers and
-developers and value their tremendous work.
-
-
-Original Proton documentation
------------------------------
-
-The original Proton documentation, including build instructions, is available
-in [README_PROTON.md](README_PROTON.md).
+<a name="wine-fullscreen-upscaling"></a>
+The `WINE_FULLSCREEN_FSR*` settings control Wine's older fullscreen scaler.
+Wineland disables that path on native Wayland. See the [upscaling guide](docs/UPSCALERS.md#wine-fullscreen-upscaling).

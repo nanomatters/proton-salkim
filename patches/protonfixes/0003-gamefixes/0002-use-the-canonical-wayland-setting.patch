@@ -1,0 +1,28 @@
+From: Erhan Bilgili <erhan.bilgili@gmail.com>
+Subject: [PATCH] gamefixes: Use PROTON_ENABLE_WAYLAND.
+
+---
+diff --git a/gamefixes-steam/312060.py b/gamefixes-steam/312060.py
+--- a/gamefixes-steam/312060.py
++++ b/gamefixes-steam/312060.py
+@@ -29,3 +29,3 @@
+     # Only do the WebView2RuntimeInvalid change when Wayland env is explicitly "1"
+-    if _is_env_one('PROTON_USE_WAYLAND') or _is_env_one('PROTON_ENABLE_WAYLAND'):
++    if _is_env_one('PROTON_ENABLE_WAYLAND'):
+         if not os.path.isfile(configgame):
+diff --git a/gamefixes-steam/39210.py b/gamefixes-steam/39210.py
+--- a/gamefixes-steam/39210.py
++++ b/gamefixes-steam/39210.py
+@@ -29,3 +29,3 @@
+     # Only do the WebView2RuntimeInvalid change when Wayland env is explicitly "1"
+-    if _is_env_one('PROTON_USE_WAYLAND') or _is_env_one('PROTON_ENABLE_WAYLAND'):
++    if _is_env_one('PROTON_ENABLE_WAYLAND'):
+         if not os.path.isfile(configgame):
+diff --git a/gamefixes-steam/3950020.py b/gamefixes-steam/3950020.py
+--- a/gamefixes-steam/3950020.py
++++ b/gamefixes-steam/3950020.py
+@@ -20,3 +20,3 @@
+     """News tab freezes upon spawn on winewayland, disabling libGLES fixes it """
+-    if _is_env_one('PROTON_USE_WAYLAND') or _is_env_one('PROTON_ENABLE_WAYLAND'):
++    if _is_env_one('PROTON_ENABLE_WAYLAND'):
+         util.winedll_override('libGLESv2', util.OverrideOrder.DISABLED)
