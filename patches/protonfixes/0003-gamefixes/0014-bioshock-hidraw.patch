@@ -1,0 +1,19 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Sat, 5 Dec 2026 23:09:55 -0500
+Subject: [PATCH] Stop disabling hidraw for BioShock 1 and 2.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/859b0832abde094a545c6abdc199143468d3b2d5
+
+---
+diff --git a/gamefixes-steam/409720.py b/gamefixes-steam/409720.py
+index b33a49652..1cf3c9294 100755
+--- a/gamefixes-steam/409720.py
++++ b/gamefixes-steam/409720.py
+@@ -9,8 +9,2 @@ def main() -> None:
+     util.disable_esync()
+     util.disable_fsync()
+-    util.regedit_add(
+-        'HKLM\\System\\CurrentControlSet\\Services\\winebus',
+-        'DisableHidraw',
+-        'REG_DWORD',
+-        '1',
+-    )
