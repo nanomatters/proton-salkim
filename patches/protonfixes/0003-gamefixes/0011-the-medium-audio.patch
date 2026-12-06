@@ -1,0 +1,102 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Sat, 5 Dec 2026 22:42:56 -0500
+Subject: [PATCH] Reset stale audio device IDs in The Medium.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/9289652ec4af79e6cf12045855754d8314700ec0
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/fbdf2cf6854cc5dc094f47a30b739f436da1ff7f
+
+Require a known active endpoint and one complete property. Update only
+the eight-byte device ID in the profile.
+
+---
+diff --git a/gamefixes-steam/1293160.py b/gamefixes-steam/1293160.py
+new file mode 100644
+index 000000000..9df9a1a28
+--- /dev/null
++++ b/gamefixes-steam/1293160.py
+@@ -0,0 +1,86 @@
++"""Game fix for The Medium"""
++
++import re
++import struct
++from pathlib import Path
++
++from protonfixes import util
++from protonfixes.logger import log
++
++# Wine assigns new endpoint GUIDs in each prefix. A cloud save can keep
++# a device that Wwise will wait for indefinitely when loading a game.
++DEFAULT_DEVICE = -1
++# Unreal serializes the property name, type, size, array index and GUID flag.
++DEVICE_TAG = (
++    b'AudioDeviceUID\x00'
++    + struct.pack('<i', len(b'Int64Property\x00'))
++    + b'Int64Property\x00'
++    + struct.pack('<iiB', 8, 0, 0)
++)
++RENDER_KEY = re.compile(
++    r'^\[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\MMDevices'
++    r'\\\\Audio\\\\Render\\\\(\{[0-9A-Fa-f-]{36}\})\]'
++)
++STATE_VALUE = re.compile(r'^"DeviceState"=dword:([0-9a-fA-F]{8})')
++
++
++def wwise_device_id(endpoint_guid: str) -> int:
++    """AK::GetDeviceID(): FNV-1 32-bit of the lowercased endpoint ID string."""
++    value = 0x811C9DC5
++    for byte in f'{{0.0.0.00000000}}.{endpoint_guid}'.lower().encode():
++        value = (value * 0x01000193) & 0xFFFFFFFF
++        value ^= byte
++    return value
++
++
++def active_device_ids(system_reg: Path) -> set[int]:
++    """Wwise IDs of the active render endpoints in the prefix registry."""
++    ids: set[int] = set()
++    guid = None
++    with system_reg.open(encoding='utf-8', errors='replace') as reg:
++        for line in reg:
++            if line.startswith('['):
++                match = RENDER_KEY.match(line)
++                guid = match.group(1) if match else None
++            elif guid:
++                match = STATE_VALUE.match(line)
++                if match and int(match.group(1), 16) & 1:
++                    ids.add(wwise_device_id(guid))
++    return ids
++
++
++def main() -> None:
++    prefix = util.protonprefix()
++    saves = prefix / 'drive_c/users/steamuser/AppData/Local/Medium/Saved/SaveGames'
++    system_reg = prefix / 'system.reg'
++    profiles = list(saves.glob('*/PlayerProfile.sav'))
++    if not profiles or not system_reg.is_file():
++        return
++
++    try:
++        devices = active_device_ids(system_reg)
++    except OSError as e:
++        log.warn(f'Could not read the audio endpoints from {system_reg}: {e}')
++        return
++
++    if not devices:
++        return
++
++    for profile in profiles:
++        try:
++            with profile.open('r+b') as save:
++                data = save.read()
++                pos = data.find(DEVICE_TAG)
++                if pos < 0 or pos != data.rfind(DEVICE_TAG):
++                    continue
++                offset = pos + len(DEVICE_TAG)
++                (device,) = struct.unpack_from('<q', data, offset)
++                if device == DEFAULT_DEVICE or (device & 0xFFFFFFFF) in devices:
++                    continue
++
++                # Change only the device ID, leaving the rest of the save intact.
++                save.seek(offset)
++                save.write(struct.pack('<q', DEFAULT_DEVICE))
++            log.info(f'Reset missing audio output {device & 0xFFFFFFFF:#010x} to the default device')
++        except (OSError, struct.error) as e:
++            log.warn(f'Could not check the audio output in {profile}: {e}')
