@@ -1,0 +1,20 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Sat, 5 Dec 2026 23:24:51 -0500
+Subject: [PATCH] Install d3dcompiler_47 for Skyrim Special Edition.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/411258a3b03784706a1a5080b575528f9907b838
+
+Match the string ID passed to the shared Bethesda script.
+
+---
+diff --git a/gamefixes-steam/22330.py b/gamefixes-steam/22330.py
+index ef5dfab63..97f74eb12 100755
+--- a/gamefixes-steam/22330.py
++++ b/gamefixes-steam/22330.py
+@@ -22,4 +22,7 @@ def main_with_id(game_id: str) -> None:
+         return
+
++    if game_id == '489830':
++        util.protontricks('d3dcompiler_47')
++
+     # Run script extender if it exists.
+     mapping = get_redirect_name(game_id)
