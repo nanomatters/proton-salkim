@@ -72,6 +72,23 @@ def file_exists(s, *, follow_symlinks):
     #'lexists' returns True on broken symlinks
     return os.path.lexists(s)
 
+def resolve_path_case(path):
+    """Resolve case differences in an absolute Unix path when the match is unambiguous."""
+    if not path.startswith("/") or os.path.lexists(path):
+        return path
+    resolved = "/"
+    for name in filter(None, path.split("/")):
+        if not os.path.lexists(os.path.join(resolved, name)):
+            try:
+                matches = [entry for entry in os.listdir(resolved) if entry.lower() == name.lower()]
+            except OSError:
+                return path
+            if len(matches) != 1:
+                return path
+            name = matches[0]
+        resolved = os.path.join(resolved, name)
+    return resolved
+
 def nonzero(s):
     return len(s) > 0 and s != "0"
 
@@ -2560,8 +2577,21 @@ class Session:
         else:
             remote_debug_proc = None
 
+        command = sys.argv[2:]
+
+        # The helper would replace the Windows client's library list with the host's.
+        if self.native_steam:
+            # Wine's loader expects the on-disk spelling of an absolute Unix path.
+            if command:
+                command[0] = resolve_path_case(command[0])
+            if g_proton.host_pe_arch == "x86_64-windows":
+                # Avoid relaunching the client through the 32-bit start.exe.
+                self.env["WINELOADERNOEXEC"] = "1"
+                argv = [g_proton.lib_dir + "/wine/x86_64-unix/wine-preloader", g_proton.lib_dir + "/wine/x86_64-unix/wine"]
+            else:
+                argv = [g_proton.wine_bin]
         # CoD: Black Ops 3 workaround
-        if os.environ.get("SteamGameId", 0) in [
+        elif os.environ.get("SteamGameId", 0) in [
                     "311210",   # CoD: Black Ops 3
                     "1985810",  # CoD: Black Ops Cold War
                     "1549250",  # Undecember
@@ -2594,7 +2624,7 @@ class Session:
             else:
                 argv = [g_proton.wine_bin, "c:\\windows\\system32\\steam.exe"]
 
-        rc = self.run_proc(adverb + argv + sys.argv[2:] + self.cmdlineappend)
+        rc = self.run_proc(adverb + argv + command + self.cmdlineappend)
 
         if remote_debug_proc:
             remote_debug_proc.kill()

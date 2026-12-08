@@ -165,5 +165,44 @@ class SteamClientPrefixTests(PrefixFixture):
             self.assertTrue((cache / "keep").is_file())
 
 
+class SteamLaunchTests(PrefixFixture):
+    def launch(self, exe, found=None):
+        self.session.remote_debug_cmd = None
+        self.session.cmdlineappend = ["-silent"]
+        with patch.object(sys, "argv", ["proton", "waitforexitandrun", exe, "-login"]), \
+             patch.object(shutil, "which", return_value=None), \
+             patch.object(self.session, "run_proc", return_value=37) as run:
+            self.assertEqual(self.session.run(), 37)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[-3:], [found or exe, "-login", "-silent"])
+        return argv[:-3]
+
+    def test_native_client_bypasses_steam_helper(self):
+        loader = [self.tool.lib_dir + "/wine/x86_64-unix/wine-preloader", self.tool.lib_dir + "/wine/x86_64-unix/wine"]
+        for game_id in ("12345678901234567", "311210"):
+            for extra in ({}, {"UMU_ID": "steam", "UMU_USE_STEAM": "1"}):
+                with self.subTest(game_id=game_id, extra=extra), \
+                     patch.dict(os.environ, {"SteamGameId": game_id, **extra}):
+                    self.session.env["PROTON_NATIVE_STEAM"] = "1"
+                    self.session.env.pop("WINELOADERNOEXEC", None)
+                    self.assertEqual(self.launch(r"C:\Steam\steam.exe"), loader)
+                    self.assertEqual(self.session.env["WINELOADERNOEXEC"], "1")
+                    self.assertEqual(self.launch("/games/Steam Client/steam.exe"), loader)
+
+    def test_native_client_path_follows_disk_case(self):
+        exe = Path(os.environ["HOME"], "Steam Client", "steam.exe")
+        exe.parent.mkdir()
+        exe.touch()
+        self.session.env["PROTON_NATIVE_STEAM"] = "1"
+        self.launch(str(exe.parent.parent / "STEAM client" / "Steam.exe"), found=str(exe))
+        # With both steam.exe and STEAM.exe present, leave Steam.exe as supplied.
+        exe.with_name("STEAM.exe").touch()
+        self.launch(str(exe.with_name("Steam.exe")))
+
+    def test_normal_steam_game_keeps_its_helper(self):
+        with patch.dict(os.environ, {"SteamGameId": "1234"}):
+            self.assertEqual(self.launch("/games/game.exe")[-1], r"c:\windows\system32\steam.exe")
+
+
 if __name__ == "__main__":
     unittest.main()
