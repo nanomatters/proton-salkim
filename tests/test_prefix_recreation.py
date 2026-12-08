@@ -43,21 +43,21 @@ class PrefixFixture(unittest.TestCase):
             Path(directory).mkdir(parents=True)
         Path(tool.wine_inf).touch()
 
-        self.dlls = []
-        for folder, arch in (("system32", "x86_64-windows"), ("syswow64", "i386-windows")):
-            relative = Path("drive_c/windows", folder, "d3dx9_24.dll")
-            source = Path(tool.lib_dir, "wine", arch, relative.name)
-            source.parent.mkdir(parents=True)
-            source.write_bytes(bytes(0x40) + b"Wine builtin DLL" + arch.encode())
-            template = Path(tool.default_pfx_dir) / relative
-            template.parent.mkdir(parents=True)
-            template.symlink_to(source)
-            self.dlls.append((Path(self.compat.prefix_dir) / relative, source))
-
 
 class PrefixRecreationTests(PrefixFixture):
     def setUp(self):
         super().setUp()
+        self.dlls = []
+        for folder, arch in (("system32", "x86_64-windows"), ("syswow64", "i386-windows")):
+            relative = Path("drive_c/windows", folder, "d3dx9_24.dll")
+            source = Path(self.tool.lib_dir, "wine", arch, relative.name)
+            source.parent.mkdir(parents=True)
+            source.write_bytes(bytes(0x40) + b"Wine builtin DLL" + arch.encode())
+            template = Path(self.tool.default_pfx_dir) / relative
+            template.parent.mkdir(parents=True)
+            template.symlink_to(source)
+            self.dlls.append((Path(self.compat.prefix_dir) / relative, source))
+
         self.compat.setup_prefix()
         shutil.rmtree(self.compat.prefix_dir)
 
@@ -88,6 +88,8 @@ class SteamClientPrefixTests(PrefixFixture):
         self.host = Path(os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
         self.client = Path(self.compat.prefix_dir, "drive_c/Program Files (x86)/Steam")
         self.client.mkdir(parents=True)
+        for folder in ("system32", "syswow64"):
+            Path(self.tool.default_pfx_dir, "drive_c/windows", folder).mkdir(parents=True)
 
     def test_native_client_files_survive_repeated_setup(self):
         legacy = self.host / "legacycompat"
@@ -111,6 +113,56 @@ class SteamClientPrefixTests(PrefixFixture):
         self.assertEqual((self.client / "steam.exe").read_bytes(), b"service")
         self.assertEqual((self.client / "steamclient.dll").read_bytes(), b"host dll")
         self.assertEqual((self.client / packaged.name).read_bytes(), b"packaged overlay")
+
+    def test_native_client_detaches_previous_host_cache(self):
+        host_cache = self.host / "appcache"
+        host_cache.mkdir()
+        (host_cache / "host-data").touch()
+        cache = self.client / "appcache"
+        self.compat.setup_prefix()
+        self.assertEqual(cache.readlink(), host_cache)
+
+        os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = ""
+        self.session.env["PROTON_NATIVE_STEAM"] = "1"
+        self.compat.setup_prefix()
+        self.assertFalse(cache.is_symlink())
+        (cache / "client-data").touch()
+        self.compat.setup_prefix()
+        self.assertEqual(set(os.listdir(cache)), {"client-data"})
+        self.assertEqual(set(os.listdir(host_cache)), {"host-data"})
+
+    def test_empty_host_path(self):
+        os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = ""
+        cache = self.client / "appcache"
+        cache.symlink_to("/appcache")
+        self.compat.setup_prefix()
+        self.assertFalse(os.path.lexists(cache))
+        self.compat.setup_prefix()
+        self.assertFalse(os.path.lexists(cache))
+
+        cache.symlink_to("/appcache")
+        del os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"]
+        self.session.env["PROTON_NATIVE_STEAM"] = "1"
+        self.compat.setup_prefix()
+        self.assertTrue(cache.is_dir())
+        self.assertFalse(cache.is_symlink())
+
+    def test_user_cache_is_preserved(self):
+        cache = self.client / "appcache"
+        custom = self.host / "custom-cache"
+        cache.symlink_to(custom)
+        for native in ("0", "1"):
+            self.session.env["PROTON_NATIVE_STEAM"] = native
+            self.compat.setup_prefix()
+            self.assertEqual(cache.readlink(), custom)
+        cache.unlink()
+        cache.mkdir()
+        (cache / "keep").touch()
+        for native in ("1", "0"):
+            self.session.env["PROTON_NATIVE_STEAM"] = native
+            self.compat.setup_prefix()
+            self.assertFalse(cache.is_symlink())
+            self.assertTrue((cache / "keep").is_file())
 
 
 if __name__ == "__main__":

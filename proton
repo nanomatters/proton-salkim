@@ -932,6 +932,29 @@ class CompatData:
             if os.path.isfile(source):
                 try_copy(source, steam_dir + name, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
 
+    def setup_steam_appcache(self, path, steamdir, old_prefix_info):
+        host_cache = steamdir + "/appcache" if steamdir else None
+        wanted = None if g_session.native_steam else host_cache
+
+        if os.path.islink(path):
+            target = os.readlink(path)
+            if target == wanted:
+                return
+            # Older launchers linked an empty host path to /appcache. Line four
+            # of config_info records the host path used on the previous launch.
+            previous = old_prefix_info.split("\n", 4)
+            old_cache = previous[3] + "/appcache" if len(previous) > 3 else None
+            if target not in ("/appcache", host_cache, old_cache):
+                return
+            os.unlink(path)
+        elif os.path.lexists(path):
+            return
+
+        if wanted:
+            os.symlink(wanted, path)
+        elif g_session.native_steam:
+            os.makedirs(path, exist_ok=True)
+
     def create_symlink(self, lname, fname):
         if file_exists(lname, follow_symlinks=False):
             if os.path.islink(lname):
@@ -1033,7 +1056,7 @@ class CompatData:
                 os.symlink("/", self.prefix_dir + "/dosdevices/z:")
 
             # collect configuration info
-            steamdir = os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"]
+            steamdir = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
 
             use_wined3d = "wined3d" in g_session.compat_config
             use_dxvk_dxgi = not use_wined3d and \
@@ -1110,6 +1133,15 @@ class CompatData:
             except IOError:
                 old_prefix_info = ""
 
+            steam_dir = "drive_c/Program Files (x86)/Steam/"
+            makedirs(self.prefix_dir + steam_dir)
+            try:
+                self.setup_steam_appcache(self.prefix_dir + steam_dir + "appcache", steamdir, old_prefix_info)
+            except OSError as error:
+                if g_session.native_steam:
+                    raise
+                log("Could not link the Steam app cache: " + str(error))
+
             if old_ver != CURRENT_PREFIX_VERSION or old_prefix_info != prefix_info:
                 # update builtin dll symlinks or copies
                 self.update_builtin_libs(builtin_dll_copy)
@@ -1124,15 +1156,8 @@ class CompatData:
             self.create_fonts_symlinks()
 
             with open(self.tracked_files_file, "a") as tracked_files:
-                #copy steam files into place
-                steam_dir = "drive_c/Program Files (x86)/Steam/"
-                makedirs(self.prefix_dir + steam_dir)
                 if not g_session.native_steam:
                     self.copy_steam_client_files(steamdir, steam_dir, tracked_files)
-
-                try:
-                    self.create_symlink(self.prefix_dir + steam_dir + 'appcache', steamdir + '/appcache')
-                except: pass
 
                 # CW Bug 19152. IL-2 Sturmovik: Cliffs of Dover Blitz Edition needs user's localconfig.vdf
                 if not g_session.native_steam and steamdir and os.environ.get("SteamGameId") == "754530":
