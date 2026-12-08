@@ -1,5 +1,7 @@
 """Inspect Mesa build integration without downloading or compiling anything."""
 
+from configparser import ConfigParser
+import io
 import os
 from pathlib import Path
 import re
@@ -7,10 +9,10 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
-import io
 
 
 ROOT = Path(os.environ.get("PROTON_SOURCE", Path(__file__).resolve().parents[1]))
+LIBDRM_PATCH = Path("patches/libdrm/amdgpu-use-augmented-va-tree.patch")
 
 
 class MesaBuildRulesTests(unittest.TestCase):
@@ -123,9 +125,9 @@ snapshot:
         patched = self.rule(database, str(self.directory / ".mesa-post-source"))
         self.assertIn(".mesa-upstream-post-source", patched)
         self.assertIn(str(ROOT / "make/build-mesa.mk"), patched)
-        self.assertNotIn("patch --batch", patched)
-        for patch in (ROOT / "patches/mesa").glob("*.patch"):
-            self.assertNotIn(str(patch), patched)
+        self.assertIn(str(ROOT / LIBDRM_PATCH), patched)
+        self.assertIn(str(ROOT / "make/libdrm.wrap"), patched)
+        self.assertNotIn("patches/mesa/", patched)
 
     def test_distribution_is_private_and_xcb_is_build_only(self):
         _, database, _ = self.inspect()
@@ -161,16 +163,24 @@ class MesaPatchedSourceTests(unittest.TestCase):
         (upstream / "meson.build").write_text("project('fixture', 'c')\n")
         patchdir = self.source / "patches/mesa"
         patchdir.mkdir(parents=True)
-        self.patch = patchdir / "0001-fix.patch"
-        self.write_patch("new")
+        self.mesa_patch = patchdir / "0001-fix.patch"
+        self.write_patch(self.mesa_patch, "new")
+        libdrm_patch = self.source / LIBDRM_PATCH
+        libdrm_patch.parent.mkdir()
+        self.write_patch(libdrm_patch, "patched libdrm")
+
+        wrap = ConfigParser()
+        wrap.read(ROOT / "make/libdrm.wrap")
+        libdrm = wrap["wrap-file"]
         archives = self.build / "downloads/mesa"
         archives.mkdir(parents=True)
-        archive = archives / "libdrm-2.4.133.tar.xz"
+        archive = archives / libdrm["source_filename"]
         with tarfile.open(archive, "w:xz") as target:
-            contents = b"fixture libdrm\n"
-            member = tarfile.TarInfo("libdrm-2.4.133/README")
+            contents = b"old\n"
+            member = tarfile.TarInfo(f"{libdrm['directory']}/sample.c")
             member.size = len(contents)
             target.addfile(member, io.BytesIO(contents))
+        self.staged_libdrm = self.build / "src-mesa/subprojects" / libdrm["directory"] / "sample.c"
         self.makefile = self.directory / "Makefile"
         self.makefile.write_text(f"""
 SHELL := /bin/bash
@@ -181,12 +191,16 @@ unix_ARCHS :=
 include {ROOT}/make/utility.mk
 include {ROOT}/make/rules-source.mk
 include {ROOT}/make/build-mesa.mk
+ifeq ($(wildcard $(MESA_LIBDRM_ARCHIVE)),)
+$(error Missing libdrm test archive at $(MESA_LIBDRM_ARCHIVE))
+endif
 """)
         self.stamp = self.build / ".mesa-post-source"
         self.patched = self.build / "src-mesa/sample.c"
 
-    def write_patch(self, value):
-        self.patch.write_text("--- a/sample.c\n+++ b/sample.c\n@@ -1 +1 @@\n-old\n+" + value + "\n")
+    @staticmethod
+    def write_patch(path, value):
+        path.write_text(f"--- a/sample.c\n+++ b/sample.c\n@@ -1 +1 @@\n-old\n+{value}\n")
 
     def prepare(self, *options):
         result = subprocess.run(
@@ -200,6 +214,9 @@ include {ROOT}/make/build-mesa.mk
         relative = os.path.relpath(self.source, self.build)
         self.prepare("SRCDIR=" + relative)
         self.assertEqual(self.patched.read_text(), "old\n")
+        self.assertEqual(self.staged_libdrm.read_text(), "patched libdrm\n")
+        self.assertEqual((self.build / "src-mesa/subprojects/libdrm.wrap").read_bytes(),
+                         (ROOT / "make/libdrm.wrap").read_bytes())
 
     def test_unchanged_checkout_does_not_rebuild(self):
         self.prepare()
@@ -218,7 +235,7 @@ include {ROOT}/make/build-mesa.mk
     def test_unused_patch_changes_do_not_rebuild(self):
         self.prepare()
         previous = self.stamp.stat().st_mtime_ns
-        self.write_patch("unused kernel feature")
+        self.write_patch(self.mesa_patch, "unused kernel feature")
         self.prepare()
         self.assertEqual(self.stamp.stat().st_mtime_ns, previous)
         self.assertEqual(self.patched.read_text(), "old\n")
