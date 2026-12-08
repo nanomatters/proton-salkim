@@ -916,6 +916,22 @@ class CompatData:
                     if tracked_name not in prev_tracked_files:
                         tracked_files.write(tracked_name + "\n")
 
+    def copy_steam_client_files(self, steamdir, steam_dir, tracked_files):
+        if steamdir:
+            for src, dst in (("steamclient.dll", "steamclient.dll"),
+                             ("steamclient64.dll", "steamclient64.dll"),
+                             ("GameOverlayRenderer64.dll", "GameOverlayRenderer64.dll"),
+                             ("SteamService.exe", "steam.exe"),
+                             ("Steam.dll", "Steam.dll")):
+                source = os.path.join(steamdir, "legacycompat", src)
+                if os.path.isfile(source):
+                    try_copy(source, steam_dir + dst, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+
+        for name in ("steamclient64.dll", "GameOverlayRenderer.dll", "GameOverlayRenderer64.dll"):
+            source = g_proton.path(name)
+            if os.path.isfile(source):
+                try_copy(source, steam_dir + name, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+
     def create_symlink(self, lname, fname):
         if file_exists(lname, follow_symlinks=False):
             if os.path.islink(lname):
@@ -1111,30 +1127,15 @@ class CompatData:
                 #copy steam files into place
                 steam_dir = "drive_c/Program Files (x86)/Steam/"
                 makedirs(self.prefix_dir + steam_dir)
-                filestocopy = [("steamclient.dll", "steamclient.dll"),
-                               ("steamclient64.dll", "steamclient64.dll"),
-                               ("GameOverlayRenderer64.dll", "GameOverlayRenderer64.dll"),
-                               ("SteamService.exe", "steam.exe"),
-                               ("Steam.dll", "Steam.dll")]
-                for (src,tgt) in filestocopy:
-                    srcfile = steamdir + '/legacycompat/' + src
-                    if os.path.isfile(srcfile):
-                        try_copy(srcfile, steam_dir + tgt, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
-
-                filestocopy = [("steamclient64.dll", "steamclient64.dll"),
-                               ("GameOverlayRenderer.dll", "GameOverlayRenderer.dll"),
-                               ("GameOverlayRenderer64.dll", "GameOverlayRenderer64.dll")]
-                for (src,tgt) in filestocopy:
-                    srcfile = g_proton.path(src)
-                    if os.path.isfile(srcfile):
-                        try_copy(srcfile, steam_dir + tgt, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+                if not g_session.native_steam:
+                    self.copy_steam_client_files(steamdir, steam_dir, tracked_files)
 
                 try:
                     self.create_symlink(self.prefix_dir + steam_dir + 'appcache', steamdir + '/appcache')
                 except: pass
 
                 # CW Bug 19152. IL-2 Sturmovik: Cliffs of Dover Blitz Edition needs user's localconfig.vdf
-                if os.environ.get("SteamGameId", 0) == "754530":
+                if not g_session.native_steam and steamdir and os.environ.get("SteamGameId") == "754530":
                     srcdir = os.path.join(steamdir, 'userdata')
                     dstdir = os.path.join(self.prefix_dir, steam_dir, 'userdata')
                     # figuring out the current user is hard, so copy the config for all users
@@ -1678,13 +1679,6 @@ class Session:
                 else:
                     self.compat_config.add(cur)
 
-        # PROTON_NATIVE_STEAM keeps the builtin steam wrapper from hijacking a real
-        # steam.exe, which would forward to native steam and exit.
-        if os.environ.get("PROTON_NATIVE_STEAM", "0") == "1":
-            self.dlloverrides.pop("steam.exe", None)
-            self.env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"
-            self.env["PROTON_WAYLAND_STEAM_OVERLAY"] = "0"
-
         #turn forcelgadd on by default unless it is disabled in compat config
         if "noforcelgadd" not in self.compat_config:
             self.compat_config.add("forcelgadd")
@@ -1712,6 +1706,10 @@ class Session:
                 ]:
             self.env["WINE_DISABLE_GAMESCOPE_MAX_SIZE_HACK"] = "1"
 
+
+    @property
+    def native_steam(self):
+        return self.env.get("PROTON_NATIVE_STEAM") == "1"
 
     def setup_wayland_steam_overlay(self):
         """Enable the native Steam overlay on winewayland.
@@ -1952,6 +1950,11 @@ class Session:
                 log("THERE IS AN ERROR IN YOUR user_settings.py FILE:")
                 log("%s" % sys.exc_info()[1])
                 log("************************************************")
+
+        if self.native_steam:
+            self.dlloverrides.pop("steam.exe", None)
+            self.env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"
+            self.env["PROTON_WAYLAND_STEAM_OVERLAY"] = "0"
 
         if "PROTON_LOG" in self.env and nonzero(self.env["PROTON_LOG"]):
             self.env.setdefault("WINEDEBUG", "+timestamp,+pid,+tid,+seh,+unwind,+threadname,+debugstr,+loaddll,+mscoree")

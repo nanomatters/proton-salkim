@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class PrefixRecreationTests(unittest.TestCase):
+class PrefixFixture(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, {"HOME": str(root), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root)},
@@ -24,11 +24,21 @@ class PrefixRecreationTests(unittest.TestCase):
             launcher = module_from_spec(spec_from_loader(loader.name, loader))
             loader.exec_module(launcher)
 
-        tool = launcher.g_proton = launcher.Proton(str(root / "tool"))
+        self.launcher = launcher
+        self.tool = tool = launcher.g_proton = launcher.Proton(str(root / "tool"))
         self.compat = launcher.g_compatdata = launcher.CompatData(str(root))
-        launcher.g_session = SimpleNamespace(env={}, compat_config=set(), dlloverrides={}, nvidia_wine_dll_dir=None)
+        with patch.object(launcher, "default_compat_config", return_value=set()):
+            self.session = launcher.g_session = launcher.Session()
+        self.session.nvidia_wine_dll_dir = None
         self.enterContext(patch.object(os, "sync"))
-        self.enterContext(patch.object(launcher, "try_copy"))  # Steam and runtime files.
+        # Only the Steam files under test are supplied by this fixture.
+        try_copy = launcher.try_copy
+
+        def copy_fixture(src, dst, **kwargs):
+            if os.path.isfile(src):
+                try_copy(src, dst, **kwargs)
+
+        self.enterContext(patch.object(launcher, "try_copy", copy_fixture))
         for directory in (tool.fonts_dir, tool.wine_fonts_dir):
             Path(directory).mkdir(parents=True)
         Path(tool.wine_inf).touch()
@@ -44,6 +54,10 @@ class PrefixRecreationTests(unittest.TestCase):
             template.symlink_to(source)
             self.dlls.append((Path(self.compat.prefix_dir) / relative, source))
 
+
+class PrefixRecreationTests(PrefixFixture):
+    def setUp(self):
+        super().setUp()
         self.compat.setup_prefix()
         shutil.rmtree(self.compat.prefix_dir)
 
@@ -66,6 +80,37 @@ class PrefixRecreationTests(unittest.TestCase):
         self.assertTrue(Path(self.compat.creation_sync_guard).is_file())
         self.compat.setup_prefix()
         self.assert_dlls_copied()
+
+
+class SteamClientPrefixTests(PrefixFixture):
+    def setUp(self):
+        super().setUp()
+        self.host = Path(os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"])
+        self.client = Path(self.compat.prefix_dir, "drive_c/Program Files (x86)/Steam")
+        self.client.mkdir(parents=True)
+
+    def test_native_client_files_survive_repeated_setup(self):
+        legacy = self.host / "legacycompat"
+        legacy.mkdir()
+        (legacy / "SteamService.exe").write_bytes(b"service")
+        (legacy / "steamclient.dll").write_bytes(b"host dll")
+        packaged = Path(self.tool.path("GameOverlayRenderer64.dll"))
+        packaged.write_bytes(b"packaged overlay")
+        names = ("steam.exe", "steamclient.dll", packaged.name)
+        for name in names:
+            (self.client / name).write_bytes(b"Windows client")
+
+        self.session.env["PROTON_NATIVE_STEAM"] = "1"
+        for _ in range(2):
+            self.compat.setup_prefix()
+            for name in names:
+                self.assertEqual((self.client / name).read_bytes(), b"Windows client")
+
+        self.session.env["PROTON_NATIVE_STEAM"] = "0"
+        self.compat.setup_prefix()
+        self.assertEqual((self.client / "steam.exe").read_bytes(), b"service")
+        self.assertEqual((self.client / "steamclient.dll").read_bytes(), b"host dll")
+        self.assertEqual((self.client / packaged.name).read_bytes(), b"packaged overlay")
 
 
 if __name__ == "__main__":
