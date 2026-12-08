@@ -204,5 +204,53 @@ class SteamLaunchTests(PrefixFixture):
             self.assertEqual(self.launch("/games/game.exe")[-1], r"c:\windows\system32\steam.exe")
 
 
+class SteamOverlayTests(PrefixFixture):
+    def setUp(self):
+        super().setUp()
+        self.session.env.update(WAYLAND_DISPLAY="wayland-test", PROTON_ENABLE_WAYLAND="1", SteamGameId="1234",
+                                LD_PRELOAD="/steam/gameoverlayrenderer.so:/other.so /steam32/gameoverlayrenderer.so",
+                                ENABLE_VK_LAYER_VALVE_steam_overlay_1="1")
+        self.enterContext(patch.object(self.launcher.utilities, "is_driver_loaded", return_value=False, create=True))
+        self.enterContext(patch.object(self.launcher.desktop_monitor, "setup_primary_monitor"))
+        self.enterContext(patch.object(self.launcher, "find_nvidia_wine_dll_dir", return_value=None))
+        self.bridge = self.enterContext(patch.object(self.session, "setup_wayland_steam_overlay"))
+
+    def test_native_client_filters_only_host_layers(self):
+        Path(self.tool.user_settings_file).touch()
+        settings = SimpleNamespace(user_settings={"PROTON_NATIVE_STEAM": "1"})
+        self.session.env["VK_LOADER_LAYERS_DISABLE"] = "CUSTOM,VK_LAYER_VALVE_steam_overlay_32"
+        with patch.dict(sys.modules, {"user_settings": settings}):
+            self.session.init_session(False)
+        self.bridge.assert_not_called()
+        env = self.session.env
+        self.assertEqual(env["PROTON_WAYLAND_STEAM_OVERLAY"], "0")
+        self.assertEqual(env["PROTON_DISABLE_LSTEAMCLIENT"], "1")
+        self.assertNotIn("steam.exe", self.session.dlloverrides)
+        self.assertNotIn("DISABLE_VK_LAYER_VALVE_steam_overlay_1", env)
+        self.assertEqual(env["VK_LOADER_LAYERS_DISABLE"].split(","),
+                         ["CUSTOM", "VK_LAYER_VALVE_steam_overlay_32", "VK_LAYER_VALVE_steam_overlay_64"])
+        self.assertEqual(env["LD_PRELOAD"], "/other.so")
+        self.assertEqual(env["ENABLE_VK_LAYER_VALVE_steam_overlay_1"], "1")
+
+    def test_explicit_overlay_opt_out(self):
+        self.session.env.update(PROTON_NATIVE_STEAM="1", PROTON_WAYLAND_STEAM_OVERLAY="0")
+        self.session.init_session(False)
+        self.bridge.assert_not_called()
+        self.assertEqual(self.session.env["DISABLE_VK_LAYER_VALVE_steam_overlay_1"], "1")
+        self.assertEqual(self.session.env["LD_PRELOAD"], "/other.so")
+
+    def test_native_client_keeps_valve_opt_out(self):
+        self.session.env.update(PROTON_NATIVE_STEAM="1", DISABLE_VK_LAYER_VALVE_steam_overlay_1="1")
+        self.session.init_session(False)
+        self.bridge.assert_not_called()
+        self.assertEqual(self.session.env["DISABLE_VK_LAYER_VALVE_steam_overlay_1"], "1")
+
+    def test_linux_steam_game_keeps_overlay(self):
+        self.session.init_session(False)
+        self.bridge.assert_called_once_with()
+        self.assertNotIn("VK_LOADER_LAYERS_DISABLE", self.session.env)
+        self.assertNotIn("DISABLE_VK_LAYER_VALVE_steam_overlay_1", self.session.env)
+
+
 if __name__ == "__main__":
     unittest.main()

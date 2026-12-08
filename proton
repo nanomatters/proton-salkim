@@ -1996,7 +1996,6 @@ class Session:
         if self.native_steam:
             self.dlloverrides.pop("steam.exe", None)
             self.env["PROTON_DISABLE_LSTEAMCLIENT"] = "1"
-            self.env["PROTON_WAYLAND_STEAM_OVERLAY"] = "0"
 
         if "PROTON_LOG" in self.env and nonzero(self.env["PROTON_LOG"]):
             self.env.setdefault("WINEDEBUG", "+timestamp,+pid,+tid,+seh,+unwind,+threadname,+debugstr,+loaddll,+mscoree")
@@ -2356,6 +2355,10 @@ class Session:
         if "__GLVND_DISALLOW_PATCHING" not in self.env:
             self.env["__GLVND_DISALLOW_PATCHING"] = "1"
 
+        disable_steam_overlay = self.env.get("PROTON_WAYLAND_STEAM_OVERLAY") == "0"
+        if self.native_steam:
+            self.env["PROTON_WAYLAND_STEAM_OVERLAY"] = "0"
+
         if "wayland" in self.compat_config and "WAYLAND_DISPLAY" in self.env:
             steam_game_id = self.env.get("SteamGameId") or self.env.get("SteamAppId")
             # Override saved graphics-driver preferences without changing the prefix.
@@ -2369,8 +2372,15 @@ class Session:
                 self.setup_wayland_steam_overlay()
             else:
                 if self.env.get("PROTON_WAYLAND_STEAM_OVERLAY") == "0":
-                    # Explicit opt-out disables Steam itself, not just our bridge.
-                    self.env["DISABLE_VK_LAYER_VALVE_steam_overlay_1"] = "1"
+                    if disable_steam_overlay:
+                        self.env["DISABLE_VK_LAYER_VALVE_steam_overlay_1"] = "1"
+                    else:
+                        # Windows Steam's layer uses the same disable variable as the host.
+                        filters = list(filter(None, self.env.get("VK_LOADER_LAYERS_DISABLE", "").split(",")))
+                        for name in vulkan_layers.STEAM_LAYERS.values():
+                            if name not in filters:
+                                filters.append(name)
+                        self.env["VK_LOADER_LAYERS_DISABLE"] = ",".join(filters)
                     preloads = self.env.get("LD_PRELOAD", "").replace(":", " ").split()
                     remaining = [path for path in preloads
                                  if os.path.basename(path) != "gameoverlayrenderer.so"]
@@ -2379,7 +2389,7 @@ class Session:
                             self.env["LD_PRELOAD"] = ":".join(remaining)
                         else:
                             self.env.pop("LD_PRELOAD", None)
-                    log("Steam overlay disabled for this launch")
+                    log("Linux Steam overlay disabled for this launch")
                 self.env["PROTON_WAYLAND_STEAM_OVERLAY"] = "0"
             # This is required for OpenGL to work on winewayland
             self.env["WINE_USE_EGL"] = "1"
