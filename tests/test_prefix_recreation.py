@@ -114,15 +114,24 @@ class SteamClientPrefixTests(PrefixFixture):
         self.assertEqual((self.client / "steamclient.dll").read_bytes(), b"host dll")
         self.assertEqual((self.client / packaged.name).read_bytes(), b"packaged overlay")
 
-    def test_native_client_detaches_previous_host_cache(self):
+    def test_detach_previous_host_cache_without_game_id(self):
         host_cache = self.host / "appcache"
         host_cache.mkdir()
         (host_cache / "host-data").touch()
         cache = self.client / "appcache"
         self.compat.setup_prefix()
-        self.assertEqual(cache.readlink(), host_cache)
+        self.assertFalse(cache.is_symlink())
 
+        # A previous Proton recorded this Steam install in config_info.
+        cache.symlink_to(host_cache)
         os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = ""
+        Path(self.compat.creation_sync_guard).unlink()
+        with patch.object(self.compat, "copy_pfx", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.compat.setup_prefix()
+        self.assertFalse(os.path.lexists(cache))
+        self.compat.setup_prefix()
+        self.assertFalse(os.path.lexists(cache))
+
         self.session.env["PROTON_NATIVE_STEAM"] = "1"
         self.compat.setup_prefix()
         self.assertFalse(cache.is_symlink())
@@ -130,6 +139,67 @@ class SteamClientPrefixTests(PrefixFixture):
         self.compat.setup_prefix()
         self.assertEqual(set(os.listdir(cache)), {"client-data"})
         self.assertEqual(set(os.listdir(host_cache)), {"host-data"})
+
+    def test_game_library_cache_is_local_and_up_to_date(self):
+        os.environ["SteamGameId"] = "1234"
+        host = self.host / "appcache"
+        source = host / "librarycache/1234"
+        source.mkdir(parents=True)
+        (host / "appinfo.vdf").touch()
+        (host / "librarycache/5678").mkdir()
+        (source / "art").mkdir()
+        (source / "art/logo").write_bytes(b"first logo")
+        (source / "old").write_bytes(b"old")
+        cache = self.client / "appcache"
+        cache.symlink_to(host)
+        self.compat.setup_prefix()
+        self.assertFalse(cache.is_symlink())
+        self.assertEqual(set(os.listdir(cache)), {"librarycache"})
+        self.assertEqual(set(os.listdir(cache / "librarycache")), {"1234"})
+        copy = cache / "librarycache/1234"
+        self.assertEqual((copy / "art/logo").read_bytes(), b"first logo")
+        self.assertFalse((copy / "art/logo").samefile(source / "art/logo"))
+
+        with patch.object(shutil, "copy2", wraps=shutil.copy2) as copy_file:
+            self.compat.setup_prefix()
+            copy_file.assert_not_called()
+        (cache / "librarycache/9999").mkdir()
+        (source / "art/logo").write_bytes(b"new")
+        (source / "old").unlink()
+        self.compat.setup_prefix()
+        self.assertEqual((copy / "art/logo").read_bytes(), b"new")
+        self.assertFalse((copy / "old").exists())
+        self.assertTrue((cache / "librarycache/9999").is_dir())
+        # SteamSetup removes the cache it finds in the prefix.
+        shutil.rmtree(cache)
+        self.assertEqual((source / "art/logo").read_bytes(), b"new")
+        self.assertTrue((host / "appinfo.vdf").is_file())
+
+    def test_native_client_keeps_its_own_library_cache(self):
+        os.environ["SteamGameId"] = "1234"
+        self.session.env["PROTON_NATIVE_STEAM"] = "1"
+        source = self.host / "appcache/librarycache/1234"
+        source.mkdir(parents=True)
+        (source / "host").touch()
+        dest = self.client / "appcache/librarycache/1234"
+        dest.mkdir(parents=True)
+        (dest / "client").touch()
+        self.compat.setup_prefix()
+        self.assertEqual(set(os.listdir(dest)), {"client"})
+
+    def test_runinprefix_detaches_host_cache(self):
+        host = self.host / "appcache"
+        host.mkdir()
+        (host / "sentinel").touch()
+        cache = self.client / "appcache"
+        cache.symlink_to(host)
+        with patch.object(self.launcher.utilities, "is_driver_loaded", return_value=False, create=True), \
+             patch.object(self.launcher.desktop_monitor, "setup_primary_monitor"), \
+             patch.object(self.launcher, "find_nvidia_wine_dll_dir", return_value=None):
+            self.session.init_session(False)
+        self.assertFalse(cache.is_symlink())
+        self.assertTrue((host / "sentinel").is_file())
+        self.assertFalse(Path(self.compat.creation_sync_guard).exists())
 
     def test_empty_host_path(self):
         os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = ""
@@ -150,11 +220,17 @@ class SteamClientPrefixTests(PrefixFixture):
     def test_user_cache_is_preserved(self):
         cache = self.client / "appcache"
         custom = self.host / "custom-cache"
+        custom.mkdir()
+        os.environ["SteamGameId"] = "1234"
+        source = self.host / "appcache/librarycache/1234"
+        source.mkdir(parents=True)
+        (source / "art").touch()
         cache.symlink_to(custom)
         for native in ("0", "1"):
             self.session.env["PROTON_NATIVE_STEAM"] = native
             self.compat.setup_prefix()
             self.assertEqual(cache.readlink(), custom)
+        self.assertEqual(list(custom.iterdir()), [])
         cache.unlink()
         cache.mkdir()
         (cache / "keep").touch()
@@ -163,6 +239,37 @@ class SteamClientPrefixTests(PrefixFixture):
             self.compat.setup_prefix()
             self.assertFalse(cache.is_symlink())
             self.assertTrue((cache / "keep").is_file())
+
+    def test_library_cache_does_not_write_through_links(self):
+        os.environ["SteamGameId"] = "1234"
+        source = self.host / "appcache/librarycache/1234"
+        source.mkdir(parents=True)
+        (source / "logo").write_bytes(b"new")
+        (source / "source-link").symlink_to(source / "logo")
+        library = self.client / "appcache/librarycache"
+        library.parent.mkdir()
+        other = self.host / "custom"
+        other.mkdir()
+        (other / "logo").write_bytes(b"keep")
+
+        library.symlink_to(other)
+        self.compat.setup_prefix()
+        self.assertEqual(library.readlink(), other)
+        self.assertFalse((other / "1234").exists())
+        library.unlink()
+        library.mkdir()
+        dest = library / "1234"
+        dest.symlink_to(other)
+        self.compat.setup_prefix()
+        self.assertEqual(dest.readlink(), other)
+        dest.unlink()
+        dest.mkdir()
+        (dest / "logo").symlink_to(other / "logo")
+        self.compat.setup_prefix()
+        self.assertEqual((other / "logo").read_bytes(), b"keep")
+        self.assertEqual((dest / "logo").read_bytes(), b"new")
+        self.assertFalse((dest / "logo").is_symlink())
+        self.assertFalse(os.path.lexists(dest / "source-link"))
 
 
 class SteamLaunchTests(PrefixFixture):

@@ -4,6 +4,7 @@
 
 import fcntl
 import array
+import filecmp
 import fnmatch
 import os
 import shutil
@@ -16,6 +17,7 @@ import sys
 import shlex
 import uuid
 import json
+import tempfile
 import time
 
 from ctypes import CDLL
@@ -161,6 +163,36 @@ def makedirs(path):
     except OSError:
         #already exists
         pass
+
+def sync_steam_librarycache(src, dst):
+    """Mirror one game's regular files and directories into its prefix."""
+    with os.scandir(src) as entries:
+        sources = {entry.name: entry for entry in entries}
+    os.makedirs(dst, exist_ok=True)
+
+    # Remove stale entries and type changes without following links out of the copy.
+    with os.scandir(dst) as entries:
+        for entry in entries:
+            source = sources.get(entry.name)
+            if entry.is_dir(follow_symlinks=False):
+                if source is None or not source.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path)
+            elif (source is None or not source.is_file(follow_symlinks=False)
+                    or not entry.is_file(follow_symlinks=False)):
+                os.unlink(entry.path)
+
+    for name, entry in sources.items():
+        target = os.path.join(dst, name)
+        if entry.is_dir(follow_symlinks=False):
+            sync_steam_librarycache(entry.path, target)
+        elif entry.is_file(follow_symlinks=False):
+            if os.path.isfile(target) and filecmp.cmp(entry.path, target):
+                continue
+            # A running game may already be reading the old copy.
+            with tempfile.TemporaryDirectory(dir=dst) as staging:
+                new_file = os.path.join(staging, name)
+                shutil.copy2(entry.path, new_file)
+                os.replace(new_file, target)
 
 def merge_user_dir(src, dst):
     extant_dirs = []
@@ -949,28 +981,29 @@ class CompatData:
             if os.path.isfile(source):
                 try_copy(source, steam_dir + name, prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
 
-    def setup_steam_appcache(self, path, steamdir, old_prefix_info):
-        host_cache = steamdir + "/appcache" if steamdir else None
-        wanted = None if g_session.native_steam else host_cache
-
-        if os.path.islink(path):
-            target = os.readlink(path)
-            if target == wanted:
-                return
-            # Older launchers linked an empty host path to /appcache. Line four
-            # of config_info records the host path used on the previous launch.
-            previous = old_prefix_info.split("\n", 4)
-            old_cache = previous[3] + "/appcache" if len(previous) > 3 else None
-            if target not in ("/appcache", host_cache, old_cache):
-                return
-            os.unlink(path)
-        elif os.path.lexists(path):
+    def sync_steam_appcache(self, path, steamdir):
+        if os.path.islink(os.path.dirname(path)) or os.path.islink(path):
+            return
+        if os.path.lexists(path) and not os.path.isdir(path):
             return
 
-        if wanted:
-            os.symlink(wanted, path)
-        elif g_session.native_steam:
+        if g_session.native_steam:
             os.makedirs(path, exist_ok=True)
+            return
+
+        game_id = os.environ.get("SteamGameId", "")
+        if not steamdir or not game_id.isdecimal():
+            return
+        source = os.path.join(steamdir, "appcache", "librarycache", game_id)
+        library = os.path.join(path, "librarycache")
+        dest = os.path.join(library, game_id)
+        if (not os.path.isdir(source) or os.path.islink(source)
+                or os.path.islink(library) or os.path.islink(dest)):
+            return
+        try:
+            sync_steam_librarycache(source, dest)
+        except OSError as error:
+            log("Could not copy the Steam library cache: " + str(error))
 
     def create_symlink(self, lname, fname):
         if file_exists(lname, follow_symlinks=False):
@@ -1031,8 +1064,30 @@ class CompatData:
                 os.remove(old)
                 os.symlink(src=link, dst=old)
 
-    def setup_prefix(self):
+    def setup_prefix(self, *, update_files=True):
         with self.prefix_lock:
+            steamdir = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
+            steam_dir = "drive_c/Program Files (x86)/Steam/"
+            cache = self.prefix_dir + steam_dir + "appcache"
+            try:
+                with open(self.config_info_file, "r") as f:
+                    old_prefix_info = f.read()
+            except IOError:
+                old_prefix_info = ""
+
+            # Unlink the old host cache before a prefix rebuild discards config_info.
+            # Line four records the previous Steam install. An empty path produced /appcache.
+            if os.path.islink(cache) and not os.path.islink(os.path.dirname(cache)):
+                previous = old_prefix_info.split("\n", 4)
+                old_cache = previous[3] + "/appcache" if len(previous) > 3 else None
+                if os.readlink(cache) in ("/appcache", steamdir + "/appcache", old_cache):
+                    os.unlink(cache)
+
+            if not update_files:
+                if os.path.isdir(self.prefix_dir + steam_dir):
+                    self.sync_steam_appcache(cache, steamdir)
+                return
+
             if file_exists(self.version_file, follow_symlinks=True):
                 with open(self.version_file, "r") as f:
                     old_ver = f.readline().strip()
@@ -1043,6 +1098,7 @@ class CompatData:
 
             if not file_exists(self.creation_sync_guard, follow_symlinks=False):
                 # config_info lives outside pfx and can survive its removal.
+                old_prefix_info = ""
                 try:
                     os.unlink(self.config_info_file)
                 except FileNotFoundError:
@@ -1073,8 +1129,6 @@ class CompatData:
                 os.symlink("/", self.prefix_dir + "/dosdevices/z:")
 
             # collect configuration info
-            steamdir = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
-
             use_wined3d = "wined3d" in g_session.compat_config
             use_dxvk_dxgi = not use_wined3d and \
                     not ("WINEDLLOVERRIDES" in g_session.env and "dxgi=b" in g_session.env["WINEDLLOVERRIDES"])
@@ -1143,21 +1197,8 @@ class CompatData:
                 str(use_dxvk_d3d8),
             ))
 
-            # check whether any prefix config has changed
-            try:
-                with open(self.config_info_file, "r") as f:
-                    old_prefix_info = f.read()
-            except IOError:
-                old_prefix_info = ""
-
-            steam_dir = "drive_c/Program Files (x86)/Steam/"
             makedirs(self.prefix_dir + steam_dir)
-            try:
-                self.setup_steam_appcache(self.prefix_dir + steam_dir + "appcache", steamdir, old_prefix_info)
-            except OSError as error:
-                if g_session.native_steam:
-                    raise
-                log("Could not link the Steam app cache: " + str(error))
+            self.sync_steam_appcache(cache, steamdir)
 
             if old_ver != CURRENT_PREFIX_VERSION or old_prefix_info != prefix_info:
                 # update builtin dll symlinks or copies
@@ -2498,8 +2539,8 @@ class Session:
         else:
             self.remote_debug_cmd = None
 
-        if update_prefix_files:
-            g_compatdata.setup_prefix()
+        if update_prefix_files or os.path.isdir(g_compatdata.prefix_dir):
+            g_compatdata.setup_prefix(update_files=update_prefix_files)
 
         if "upscalerinfo" in self.compat_config:
             self.env["FSR_WATERMARK"] = "1"
