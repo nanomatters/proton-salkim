@@ -206,6 +206,7 @@ struct callback
             SteamNetworkingIdentity identityPeer;
             uint32_t hConn;
             int nLocalVirtualPort;
+            uint32_t legacy;
         } on_connect_request;
 
         struct

@@ -566,7 +566,13 @@ void execute_pending_callbacks(void)
                 .function = params.set_result_function, .context = params.set_result_context,
             };
             TRACE( "CALL_IFACE_VTABLE_0_ON_CONNECT_REQUEST, win_class %#I64x.\n", params.callback->on_connect_request.win_class );
-            set_result_params.result = CALL_VTBL_FUNC( (ULONG_PTR)params.callback->on_connect_request.win_class, 0,
+            if (params.callback->on_connect_request.legacy)
+                set_result_params.result = CALL_VTBL_FUNC( (ULONG_PTR)params.callback->on_connect_request.win_class, 0,
+                    ULONG_PTR, (void *, uint32_t, const SteamNetworkingIdentity *),
+                    ((void *)(ULONG_PTR)params.callback->on_connect_request.win_class,
+                    params.callback->on_connect_request.hConn, &params.callback->on_connect_request.identityPeer) );
+            else
+                set_result_params.result = CALL_VTBL_FUNC( (ULONG_PTR)params.callback->on_connect_request.win_class, 0,
                     ULONG_PTR, (void *, uint32_t, const SteamNetworkingIdentity *, int local_port),
                     ((void *)(ULONG_PTR)params.callback->on_connect_request.win_class,
                     params.callback->on_connect_request.hConn, &params.callback->on_connect_request.identityPeer,

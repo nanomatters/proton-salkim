@@ -237,7 +237,7 @@ void queue_connection_release( uint64_t win_class, callback_before_delivery_func
     pthread_mutex_unlock( &callbacks_lock );
 }
 
-void queue_on_connect_request( uint64_t win_class, uint32_t hconn, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort,
+void queue_on_connect_request( uint64_t win_class, uint32_t hconn, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort, bool legacy,
                                callback_set_result_func_t set_result_func, uint64_t context )
 {
     uint32_t size = 0;
@@ -255,6 +255,7 @@ void queue_on_connect_request( uint64_t win_class, uint32_t hconn, const SteamNe
     entry->callback.on_connect_request.hConn = hconn;
     entry->callback.on_connect_request.identityPeer = *identityPeer;
     entry->callback.on_connect_request.nLocalVirtualPort = nLocalVirtualPort;
+    entry->callback.on_connect_request.legacy = legacy;
 
     pthread_mutex_lock( &callbacks_lock );
     list_add_tail( &callbacks, &entry->entry );

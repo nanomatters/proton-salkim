@@ -105,38 +105,52 @@ public:
     virtual void SendRejectionSignal( const SteamNetworkingIdentity *identityPeer, const void *pMsg, int cbMsg ) = 0;
 };
 
-class wrap_ISteamNetworkingCustomSignalingRecvContext : public ISteamNetworkingSignalingRecvContext
+static u_ISteamNetworkingConnectionCustomSignaling *queue_connect_request( uint64_t win_class, uint32_t hconn,
+        const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort, bool legacy )
 {
-    u_ISteamNetworkingConnectionCustomSignaling * OnConnectRequest( uint32_t hconn, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort ) override
+    auto *signaling_wrapper = new (std::nothrow) wrap_ISteamNetworkingConnectionSignaling();
+    if (!signaling_wrapper) return NULL;
+
+    queue_on_connect_request( win_class, hconn, identityPeer, nLocalVirtualPort, legacy,
+                              wrap_ISteamNetworkingConnectionSignaling::set_win_create_connection_signaling_callback_result,
+                              (ULONG_PTR)signaling_wrapper );
+    return signaling_wrapper;
+}
+
+class wrap_ISteamNetworkingCustomSignalingRecvContext : public u_ISteamNetworkingCustomSignalingRecvContext
+{
+    uint64_t win_class;
+
+    u_ISteamNetworkingConnectionCustomSignaling *OnConnectRequest( uint32_t hconn, const SteamNetworkingIdentity *identityPeer ) override
     {
-        static int once;
-
-        u_ISteamNetworkingConnectionCustomSignaling *signaling_wrapper = new wrap_ISteamNetworkingConnectionSignaling();
-
-        TRACE( "%#x %p %d.\n", hconn, identityPeer, nLocalVirtualPort );
-
-        /* The last interface definition in headers doesn't have nLocalVirtualPort parameter while there newer class
-         * apparently has the parameter. Just use the new one for now (will work for win64 with old too but not for win32. */
-        if (!once++) FIXME( "Using the newer class definition without version check.\n" );
-        queue_on_connect_request( win_class, hconn, identityPeer, nLocalVirtualPort,
-                                  wrap_ISteamNetworkingConnectionSignaling::set_win_create_connection_signaling_callback_result,
-                                  (ULONG_PTR)signaling_wrapper );
-        return signaling_wrapper;
+        return queue_connect_request( win_class, hconn, identityPeer, 0, true );
     }
 
-    void SendRejectionSignal( const SteamNetworkingIdentity *identityPeer, const void * pMsg, int cbMsg ) override
+    void SendRejectionSignal( const SteamNetworkingIdentity *identityPeer, const void *pMsg, int32_t cbMsg ) override
     {
-        TRACE( "%p %p, %d.\n", identityPeer, pMsg, cbMsg );
         queue_send_rejection_signal( win_class, identityPeer, cbMsg, pMsg );
     }
 
 public:
+    explicit wrap_ISteamNetworkingCustomSignalingRecvContext( void *win_class ) : win_class((ULONG_PTR)win_class) {}
+};
+
+class wrap_ISteamNetworkingSignalingRecvContext : public ISteamNetworkingSignalingRecvContext
+{
     uint64_t win_class;
 
-    wrap_ISteamNetworkingCustomSignalingRecvContext( void *win_class )
+    u_ISteamNetworkingConnectionCustomSignaling *OnConnectRequest( uint32_t hconn, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort ) override
     {
-        this->win_class = (ULONG_PTR)win_class;
+        return queue_connect_request( win_class, hconn, identityPeer, nLocalVirtualPort, false );
     }
+
+    void SendRejectionSignal( const SteamNetworkingIdentity *identityPeer, const void *pMsg, int cbMsg ) override
+    {
+        queue_send_rejection_signal( win_class, identityPeer, cbMsg, pMsg );
+    }
+
+public:
+    explicit wrap_ISteamNetworkingSignalingRecvContext( void *win_class ) : win_class((ULONG_PTR)win_class) {}
 };
 
 template< typename Wmsg >
@@ -415,9 +429,17 @@ static NTSTATUS ISteamNetworkingSockets_ConnectP2PCustomSignaling( Iface *iface,
 template< typename Iface, typename Params, typename Umsg >
 static NTSTATUS ISteamNetworkingSockets_ReceivedP2PCustomSignal( Iface *iface, Params *params, bool wow64, Umsg const& )
 {
-    wrap_ISteamNetworkingCustomSignalingRecvContext u_context ( params->pContext );
-    params->_ret = iface->ReceivedP2PCustomSignal( params->pMsg, params->cbMsg,
-            params->pContext ? (u_ISteamNetworkingCustomSignalingRecvContext *)&u_context : NULL );
+    if constexpr (std::is_same_v<Iface, u_ISteamNetworkingSockets_SteamNetworkingSockets006> ||
+                  std::is_same_v<Iface, u_ISteamNetworkingSockets_SteamNetworkingSockets008>)
+    {
+        wrap_ISteamNetworkingCustomSignalingRecvContext context( params->pContext );
+        params->_ret = iface->ReceivedP2PCustomSignal( params->pMsg, params->cbMsg, params->pContext ? &context : NULL );
+    }
+    else
+    {
+        wrap_ISteamNetworkingSignalingRecvContext context( params->pContext );
+        params->_ret = iface->ReceivedP2PCustomSignal( params->pMsg, params->cbMsg, params->pContext ? &context : NULL );
+    }
     return 0;
 }
 
