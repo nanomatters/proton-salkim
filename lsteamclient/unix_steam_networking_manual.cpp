@@ -587,6 +587,7 @@ void *wrap_callback_cdecl( int eValue, void ***w_callback_ptr )
     return nullptr;
 }
 
+template<int sdk_version = 153>
 class convert_SteamNetworkingConfigValue_t_array
 {
     private:
@@ -594,6 +595,7 @@ class convert_SteamNetworkingConfigValue_t_array
 
     public:
         SteamNetworkingConfigValue_t *converted_options;
+        bool valid = true;
 
         convert_SteamNetworkingConfigValue_t_array( const SteamNetworkingConfigValue_t *options, int count )
             : converted_options((SteamNetworkingConfigValue_t *)options), converted(false)
@@ -607,16 +609,20 @@ class convert_SteamNetworkingConfigValue_t_array
             for (i = 0; i < count; ++i)
             {
                 TRACE( "option eValue %d, type %d, value %s.\n", options[i].m_eValue, options[i].m_eDataType, wine_dbgstr_longlong(*(int64_t *)&options[i].m_val) );
-                if (converted) converted_options[i] = options[i];
-                if ((u_fn = wrap_callback_cdecl<153>( options[i].m_eValue, &wrap_callback_ptr)))
+                if ((u_fn = wrap_callback_cdecl<sdk_version>( options[i].m_eValue, &wrap_callback_ptr)))
                 {
-                    *wrap_callback_ptr = *(void **)&options[i].m_val;
                     if (!converted)
                     {
-                        converted_options = (SteamNetworkingConfigValue_t *)malloc( sizeof(*converted_options) * count );
+                        if ((size_t)count > SIZE_MAX / sizeof(*converted_options) ||
+                            !(converted_options = (SteamNetworkingConfigValue_t *)malloc( sizeof(*converted_options) * count )))
+                        {
+                            valid = false;
+                            return;
+                        }
                         converted = true;
-                        memcpy( converted_options, options, (i + 1) * sizeof(*converted_options) );
+                        memcpy( converted_options, options, count * sizeof(*converted_options) );
                     }
+                    *wrap_callback_ptr = *(void **)&options[i].m_val;
                     *(void **)&converted_options[i].m_val = u_fn;
                 }
             }
@@ -697,6 +703,11 @@ template< typename Iface, typename Params >
 static NTSTATUS ISteamNetworkingSockets_CreateListenSocketIP( Iface *iface, Params *params, bool wow64 )
 {
     convert_SteamNetworkingConfigValue_t_array conv( params->pOptions, params->nOptions );
+    if (!conv.valid)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     params->_ret = iface->CreateListenSocketIP( params->localAddress, params->nOptions, conv.converted_options );
     return 0;
 }
@@ -704,13 +715,19 @@ static NTSTATUS ISteamNetworkingSockets_CreateListenSocketIP( Iface *iface, Para
 template< typename Iface, typename Params >
 static NTSTATUS ISteamNetworkingSockets_ConnectP2PCustomSignaling( Iface *iface, Params *params, bool wow64, u_SteamNetworkingMessage_t_153a const & )
 {
+    constexpr int sdk_version = std::is_same_v<Iface, u_ISteamNetworkingSockets_SteamNetworkingSockets009> ? 150 : 153;
+    convert_SteamNetworkingConfigValue_t_array<sdk_version> conv( params->pOptions, params->nOptions );
+    if (!conv.valid)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     auto *u_pSignaling = params->pSignaling ? wrap_ISteamNetworkingConnectionSignaling::create( params->pSignaling ) : NULL;
     if (params->pSignaling && !u_pSignaling)
     {
         params->_ret = 0;
         return 0;
     }
-    convert_SteamNetworkingConfigValue_t_array conv( params->pOptions, params->nOptions );
     params->_ret = iface->ConnectP2PCustomSignaling( u_pSignaling, params->pPeerIdentity, params->nRemoteVirtualPort, params->nOptions, conv.converted_options );
     return 0;
 }
@@ -719,6 +736,11 @@ template< typename Iface, typename Params >
 static NTSTATUS ISteamNetworkingSockets_ConnectByIPAddress( Iface *iface, Params *params, bool wow64 )
 {
     convert_SteamNetworkingConfigValue_t_array conv( params->pOptions, params->nOptions );
+    if (!conv.valid)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     params->_ret = iface->ConnectByIPAddress( params->address, params->nOptions, conv.converted_options );
     return 0;
 }
@@ -727,6 +749,11 @@ template< typename Iface, typename Params >
 static NTSTATUS ISteamNetworkingSockets_CreateListenSocketP2P( Iface *iface, Params *params, bool wow64 )
 {
     convert_SteamNetworkingConfigValue_t_array conv( params->pOptions, params->nOptions );
+    if (!conv.valid)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     params->_ret = iface->CreateListenSocketP2P( params->nLocalVirtualPort, params->nOptions, conv.converted_options );
     return 0;
 }
@@ -735,6 +762,11 @@ template< typename Iface, typename Params >
 static NTSTATUS ISteamNetworkingSockets_ConnectP2P( Iface *iface, Params *params, bool wow64 )
 {
     convert_SteamNetworkingConfigValue_t_array conv( params->pOptions, params->nOptions );
+    if (!conv.valid)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     params->_ret = iface->ConnectP2P( params->identityRemote, params->nRemoteVirtualPort, params->nOptions, conv.converted_options );
     return 0;
 }
@@ -743,6 +775,11 @@ template< typename Iface, typename Params >
 static NTSTATUS ISteamNetworkingSockets_ConnectToHostedDedicatedServer( Iface *iface, Params *params, bool wow64 )
 {
     convert_SteamNetworkingConfigValue_t_array conv( params->pOptions, params->nOptions );
+    if (!conv.valid)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     params->_ret = iface->ConnectToHostedDedicatedServer( params->identityTarget, params->nRemoteVirtualPort, params->nOptions, conv.converted_options );
     return 0;
 }
@@ -751,6 +788,11 @@ template< typename Iface, typename Params >
 static NTSTATUS ISteamNetworkingSockets_CreateHostedDedicatedServerListenSocket( Iface *iface, Params *params, bool wow64 )
 {
     convert_SteamNetworkingConfigValue_t_array conv( params->pOptions, params->nOptions );
+    if (!conv.valid)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     params->_ret = iface->CreateHostedDedicatedServerListenSocket( params->nLocalVirtualPort, params->nOptions, conv.converted_options );
     return 0;
 }
@@ -759,6 +801,11 @@ template< typename Iface, typename Params >
 static NTSTATUS ISteamNetworkingSockets_CreateListenSocketP2PFakeIP( Iface *iface, Params *params, bool wow64 )
 {
     convert_SteamNetworkingConfigValue_t_array conv( params->pOptions, params->nOptions );
+    if (!conv.valid)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     params->_ret = iface->CreateListenSocketP2PFakeIP( params->idxFakePort, params->nOptions, conv.converted_options );
     return 0;
 }
@@ -784,6 +831,7 @@ LSTEAMCLIENT_UNIX_IMPL( ISteamNetworkingSockets, SteamNetworkingSockets008, Rece
 LSTEAMCLIENT_UNIX_IMPL( ISteamNetworkingSockets, SteamNetworkingSockets009, ReceiveMessagesOnConnection, u_SteamNetworkingMessage_t_147() );
 LSTEAMCLIENT_UNIX_IMPL( ISteamNetworkingSockets, SteamNetworkingSockets009, ReceiveMessagesOnPollGroup, u_SteamNetworkingMessage_t_147() );
 LSTEAMCLIENT_UNIX_IMPL( ISteamNetworkingSockets, SteamNetworkingSockets009, SendMessages, u_SteamNetworkingMessage_t_147() );
+LSTEAMCLIENT_UNIX_IMPL( ISteamNetworkingSockets, SteamNetworkingSockets009, ConnectP2PCustomSignaling, u_SteamNetworkingMessage_t_153a() );
 LSTEAMCLIENT_UNIX_IMPL( ISteamNetworkingSockets, SteamNetworkingSockets009, ReceivedP2PCustomSignal, u_SteamNetworkingMessage_t_147() );
 
 LSTEAMCLIENT_UNIX_IMPL( ISteamNetworkingSockets, SteamNetworkingSockets012, ReceiveMessagesOnConnection, u_SteamNetworkingMessage_t_153a() );
