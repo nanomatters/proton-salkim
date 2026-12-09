@@ -125,7 +125,7 @@ static int64_t map_format_dxgi_to_vulkan(int64_t format)
 static BOOL is_vulkan_format_depth(int64_t format) { return 0; }
 
 static unsigned int allocations, destroys, active_swapchains;
-static bool fail_properties;
+static bool fail_properties, unsupported_properties;
 static XrResult creation_result;
 static void *checked_calloc(size_t count, size_t size)
 {
@@ -159,7 +159,7 @@ static void properties_host(struct xrGetAppConsumedSwapchainPropertiesEXT_params
     assert(swapchain->host_swapchain == 70);
     assert(params->properties->type == XR_TYPE_APP_CONSUMED_SWAPCHAIN_PROPERTIES_EXT);
     if (fail_properties) { params->result = XR_ERROR_RUNTIME_FAILURE; return; }
-    params->properties->format = VK_COLOR;
+    params->properties->format = unsupported_properties ? 123 : VK_COLOR;
     params->properties->width = 128;
     params->properties->height = 64;
     params->properties->arraySize = params->properties->mipCount = params->properties->sampleCount = 1;
@@ -242,7 +242,14 @@ int main(void)
         assert(xrCreateAppConsumedSwapchainEXT(42, &create, &handle) == XR_ERROR_RUNTIME_FAILURE);
         assert(handle == 999 && !allocations && !active_swapchains);
         fail_properties = false;
+        if (d3d)
+        {
+            unsupported_properties = true;
+            assert(xrCreateAppConsumedSwapchainEXT(42, &create, &handle) == XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED);
+            assert(handle == 999 && !allocations && !active_swapchains);
+            unsupported_properties = false;
+        }
     }
-    assert(destroys == 6);
+    assert(destroys == 8);
 }
 """
