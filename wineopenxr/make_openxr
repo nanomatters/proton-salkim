@@ -184,6 +184,7 @@ MANUAL_LOADER_THUNKS = {
     "xrEnumerateSwapchainFormats2EXT",
     "xrCreateSwapchain",
     "xrCreateAppConsumedSwapchainEXT",
+    "xrGetAppConsumedSwapchainPropertiesEXT",
     "xrDestroySwapchain",
     "xrDestroyAppConsumedSwapchainEXT",
     "xrEnumerateSwapchainImages",

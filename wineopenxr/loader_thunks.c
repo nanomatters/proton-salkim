@@ -2233,15 +2233,6 @@ XrResult WINAPI xrGetAnchorUuidBD(XrAnchorBD anchor, XrUuidEXT *uuid)
     return params.result;
 }
 
-XrResult WINAPI xrGetAppConsumedSwapchainPropertiesEXT(XrAppConsumedSwapchainEXT appConsumedSwapchain, XrAppConsumedSwapchainPropertiesEXT *properties)
-{
-    struct xrGetAppConsumedSwapchainPropertiesEXT_params params;
-    params.appConsumedSwapchain = appConsumedSwapchain;
-    params.properties = properties;
-    UNIX_CALL_CHECKED(xrGetAppConsumedSwapchainPropertiesEXT, &params);
-    return params.result;
-}
-
 XrResult WINAPI xrGetAudioInputDeviceGuidOculus(XrInstance instance, wchar_t buffer[XR_MAX_AUDIO_DEVICE_STR_SIZE_OCULUS])
 {
     struct xrGetAudioInputDeviceGuidOculus_params params;

@@ -916,7 +916,14 @@ XrResult WINAPI xrEnumerateSwapchainFormats(XrSession session,
     return params.result;
   }
 
-  real_formats = malloc(sizeof(*real_formats) * real_format_count);
+  if (!real_format_count) {
+    *formatCountOutput = 0;
+    return XR_SUCCESS;
+  }
+  if (real_format_count > SIZE_MAX / sizeof(*real_formats) ||
+      !(real_formats = malloc(sizeof(*real_formats) * real_format_count))) {
+    return XR_ERROR_OUT_OF_MEMORY;
+  }
 
   params.formatCapacityInput = real_format_count;
   params.formats = real_formats;
@@ -926,6 +933,10 @@ XrResult WINAPI xrEnumerateSwapchainFormats(XrSession session,
     goto done;
   }
 
+  if (real_format_count > params.formatCapacityInput) {
+    params.result = XR_ERROR_SIZE_INSUFFICIENT;
+    goto done;
+  }
   params.result = map_vulkan_formats_to_dxgi(real_formats, real_format_count, formats, formatCapacityInput, formatCountOutput);
 
 done:
@@ -957,7 +968,14 @@ XrResult WINAPI xrEnumerateSwapchainFormats2EXT(XrSession session, XrSwapchainFo
     return params.result;
   }
 
-  real_formats = malloc(sizeof(*real_formats) * real_format_count);
+  if (!real_format_count) {
+    *formatCountOutput = 0;
+    return XR_SUCCESS;
+  }
+  if (real_format_count > SIZE_MAX / sizeof(*real_formats) ||
+      !(real_formats = malloc(sizeof(*real_formats) * real_format_count))) {
+    return XR_ERROR_OUT_OF_MEMORY;
+  }
 
   params.formatCapacityInput = real_format_count;
   params.formats = real_formats;
@@ -966,6 +984,10 @@ XrResult WINAPI xrEnumerateSwapchainFormats2EXT(XrSession session, XrSwapchainFo
   if (params.result != XR_SUCCESS)
     goto done;
 
+  if (real_format_count > params.formatCapacityInput) {
+    params.result = XR_ERROR_SIZE_INSUFFICIENT;
+    goto done;
+  }
   params.result = map_vulkan_formats_to_dxgi(real_formats, real_format_count, formats, formatCapacityInput, formatCountOutput);
 
 done:
@@ -1028,9 +1050,12 @@ XrResult WINAPI xrCreateAppConsumedSwapchainEXT(XrSession session, const XrAppCo
   wine_XrSwapchain *wine_swapchain = calloc(1, sizeof(wine_XrSwapchain));
   XrAppConsumedSwapchainCreateInfoEXT our_createInfo = *createInfo;
   struct xrCreateAppConsumedSwapchainEXT_params params = {
-      .session = session, .createInfo = &our_createInfo, .appConsumedSwapchain = (XrAppConsumedSwapchainEXT *)&wine_swapchain->host_swapchain};
-  XrAppConsumedSwapchainPropertiesEXT props;
+      .session = session, .createInfo = &our_createInfo};
+  XrAppConsumedSwapchainPropertiesEXT props = { .type = XR_TYPE_APP_CONSUMED_SWAPCHAIN_PROPERTIES_EXT };
   struct xrGetAppConsumedSwapchainPropertiesEXT_params prop_params = { .properties = &props };
+
+  if (!wine_swapchain) return XR_ERROR_OUT_OF_MEMORY;
+  params.appConsumedSwapchain = (XrAppConsumedSwapchainEXT *)&wine_swapchain->host_swapchain;
 
   TRACE("%#I64x, %p, %p\n", (ULONG64)session, createInfo, swapchain);
 
@@ -1055,8 +1080,8 @@ XrResult WINAPI xrCreateAppConsumedSwapchainEXT(XrSession session, const XrAppCo
   }
 
   UNIX_CALL_CHECKED(xrCreateAppConsumedSwapchainEXT, &params);
-  if (params.result != XR_SUCCESS) {
-    WARN("xrCreateSwapchain failed: %d\n", params.result);
+  if (XR_FAILED(params.result)) {
+    WARN("xrCreateAppConsumedSwapchainEXT failed: %d\n", params.result);
     free(wine_swapchain);
     return params.result;
   }
@@ -1065,12 +1090,13 @@ XrResult WINAPI xrCreateAppConsumedSwapchainEXT(XrSession session, const XrAppCo
 
   prop_params.appConsumedSwapchain = (XrAppConsumedSwapchainEXT)(ULONG_PTR)wine_swapchain;
   UNIX_CALL_CHECKED(xrGetAppConsumedSwapchainPropertiesEXT, &prop_params);
-  if (params.result != XR_SUCCESS) {
-    struct xrDestroyAppConsumedSwapchainEXT_params params = { .appConsumedSwapchain = (XrAppConsumedSwapchainEXT)(ULONG_PTR)wine_swapchain };
+  if (XR_FAILED(prop_params.result)) {
+    struct xrDestroyAppConsumedSwapchainEXT_params destroy_params = { .appConsumedSwapchain = (XrAppConsumedSwapchainEXT)(ULONG_PTR)wine_swapchain };
 
-    ERR("xrGetAppConsumedSwapchainPropertiesEXT failed.\n");
-    UNIX_CALL_CHECKED(xrDestroyAppConsumedSwapchainEXT, &params);
-    return params.result;
+    ERR("xrGetAppConsumedSwapchainPropertiesEXT failed: %d.\n", prop_params.result);
+    UNIX_CALL_CHECKED(xrDestroyAppConsumedSwapchainEXT, &destroy_params);
+    free(wine_swapchain);
+    return prop_params.result;
   }
 
   wine_swapchain->app_consumed = TRUE;
@@ -1086,7 +1112,25 @@ XrResult WINAPI xrCreateAppConsumedSwapchainEXT(XrSession session, const XrAppCo
 
   *swapchain = (XrAppConsumedSwapchainEXT)(ULONG_PTR)wine_swapchain;
 
-  return XR_SUCCESS;
+  return params.result;
+}
+
+XrResult WINAPI xrGetAppConsumedSwapchainPropertiesEXT(XrAppConsumedSwapchainEXT swapchain,
+                                                        XrAppConsumedSwapchainPropertiesEXT *properties)
+{
+  wine_XrSwapchain *wine_swapchain = wine_swapchain_from_app_consumed_swapchain_handle(swapchain);
+  struct xrGetAppConsumedSwapchainPropertiesEXT_params params = {
+      .appConsumedSwapchain = swapchain, .properties = properties,
+  };
+
+  if (!wine_swapchain->app_consumed) return XR_ERROR_HANDLE_INVALID;
+
+  UNIX_CALL_CHECKED(xrGetAppConsumedSwapchainPropertiesEXT, &params);
+  if (XR_SUCCEEDED(params.result) &&
+      (wine_swapchain->session->session_type == SESSION_TYPE_D3D11 ||
+       wine_swapchain->session->session_type == SESSION_TYPE_D3D12))
+    properties->format = map_format_vulkan_to_dxgi(properties->format);
+  return params.result;
 }
 
 static void release_d3d12_resources(wine_XrSwapchain *swapchain, uint32_t image_count) {
@@ -1260,7 +1304,7 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
     if (wine_swapchain->app_consumed)
     {
       UNIX_CALL_CHECKED(xrEnumerateAppConsumedSwapchainImagesEXT, &ac_params);
-      return params.result;
+      return ac_params.result;
     }
     UNIX_CALL_CHECKED(xrEnumerateSwapchainImages, &params);
     return params.result;
