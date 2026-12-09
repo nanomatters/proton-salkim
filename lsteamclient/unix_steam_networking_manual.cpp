@@ -13,6 +13,7 @@ class wrap_ISteamNetworkingConnectionSignaling : public u_ISteamNetworkingConnec
 {
     static constexpr uint64_t uninitialized_value = 0x4545bcaf1d55cd8d;
     std::atomic<bool> last_send_signal_win_ret{true};
+    struct callback_entry *release_entry = alloc_connection_release();
 
     int8_t SendSignal( /*HSteamNetConnection*/uint32_t hConn, const SteamNetConnectionInfo_t_144 *info, const void *pMsg, int32_t cbMsg ) override
     {
@@ -20,16 +21,17 @@ class wrap_ISteamNetworkingConnectionSignaling : public u_ISteamNetworkingConnec
             fprintf( stderr, "trace:steamclient:wrap_ISteamNetworkingConnectionSignaling::SendSignal %p, %#x, %p, %p, %d, last ret %d.\n",
                      this, hConn, info, pMsg, cbMsg, (int)last_send_signal_win_ret.load() );
         if (!last_send_signal_win_ret) return 0;
-        queue_connection_send_signal( 0, hConn, (const SteamNetConnectionInfo_t_153a *)info, cbMsg, pMsg,
-                                      before_delivery, send_signal_set_result, (ULONG_PTR)this );
-        return 1;
+        return queue_connection_send_signal( 0, hConn, (const SteamNetConnectionInfo_t_153a *)info, cbMsg, pMsg,
+                                             before_delivery, send_signal_set_result, (ULONG_PTR)this );
     }
 
     void Release() override
     {
         if (TRACE_ON(steamclient))
             fprintf( stderr, "trace:steamclient:wrap_ISteamNetworkingConnectionSignaling::Release %p.\n", this );
-        queue_connection_release( 0, before_delivery, release_set_result, (ULONG_PTR)this );
+        struct callback_entry *entry = release_entry;
+        release_entry = NULL;
+        queue_connection_release( entry, before_delivery, release_set_result, (ULONG_PTR)this );
     }
 
     /* This is called right before Win side gets the callback data, fix up win class value */
@@ -37,7 +39,10 @@ class wrap_ISteamNetworkingConnectionSignaling : public u_ISteamNetworkingConnec
     {
         class wrap_ISteamNetworkingConnectionSignaling *c = (class wrap_ISteamNetworkingConnectionSignaling *)(ULONG_PTR)context;
 
-        cb->connection_send_signal.win_class = c->win_class;
+        if (cb->type == CALL_IFACE_VTABLE_1_CONNECTION_RELEASE)
+            cb->connection_release.win_class = c->win_class;
+        else
+            cb->connection_send_signal.win_class = c->win_class;
         if (!c->win_class)
         {
             FIXME( "NULL win_class.\n" );
@@ -73,27 +78,35 @@ public:
     {
         class wrap_ISteamNetworkingConnectionSignaling *c = (class wrap_ISteamNetworkingConnectionSignaling *)(ULONG_PTR)context;
         c->win_class = retval;
+        if (!retval) c->last_send_signal_win_ret = false;
     }
 
 
-    wrap_ISteamNetworkingConnectionSignaling()
+    explicit wrap_ISteamNetworkingConnectionSignaling( uint64_t win_class ) : win_class(win_class)
     {
         if (TRACE_ON(steamclient))
             fprintf( stderr, "trace:steamclient:wrap_ISteamNetworkingConnectionSignaling() created %p.\n", this );
-        win_class = uninitialized_value;
     }
 
-    wrap_ISteamNetworkingConnectionSignaling(void *win_class)
+    static wrap_ISteamNetworkingConnectionSignaling *create( uint64_t win_class = uninitialized_value )
     {
-        if (TRACE_ON(steamclient))
-            fprintf( stderr, "trace:steamclient:wrap_ISteamNetworkingConnectionSignaling() created %p, win_class %p.\n",
-                     this, win_class );
+        auto *wrapper = new (std::nothrow) wrap_ISteamNetworkingConnectionSignaling(win_class);
+        if (wrapper && !wrapper->release_entry)
+        {
+            delete wrapper;
+            return NULL;
+        }
+        return wrapper;
+    }
 
-        this->win_class = (ULONG_PTR)win_class;
+    static wrap_ISteamNetworkingConnectionSignaling *create( void *win_class )
+    {
+        return create( (uint64_t)(ULONG_PTR)win_class );
     }
 
     ~wrap_ISteamNetworkingConnectionSignaling()
     {
+        free( release_entry );
         TRACE( "destroyed %p.\n", this );
     }
 };
@@ -108,12 +121,16 @@ public:
 static u_ISteamNetworkingConnectionCustomSignaling *queue_connect_request( uint64_t win_class, uint32_t hconn,
         const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort, bool legacy )
 {
-    auto *signaling_wrapper = new (std::nothrow) wrap_ISteamNetworkingConnectionSignaling();
+    auto *signaling_wrapper = wrap_ISteamNetworkingConnectionSignaling::create();
     if (!signaling_wrapper) return NULL;
 
-    queue_on_connect_request( win_class, hconn, identityPeer, nLocalVirtualPort, legacy,
-                              wrap_ISteamNetworkingConnectionSignaling::set_win_create_connection_signaling_callback_result,
-                              (ULONG_PTR)signaling_wrapper );
+    if (!queue_on_connect_request( win_class, hconn, identityPeer, nLocalVirtualPort, legacy,
+                                   wrap_ISteamNetworkingConnectionSignaling::set_win_create_connection_signaling_callback_result,
+                                   (ULONG_PTR)signaling_wrapper ))
+    {
+        delete signaling_wrapper;
+        return NULL;
+    }
     return signaling_wrapper;
 }
 
@@ -421,7 +438,12 @@ static NTSTATUS ISteamNetworkingSockets_ReceiveMessagesOnPollGroup( Iface *iface
 template< typename Iface, typename Params, typename Umsg >
 static NTSTATUS ISteamNetworkingSockets_ConnectP2PCustomSignaling( Iface *iface, Params *params, bool wow64, Umsg const& )
 {
-    u_ISteamNetworkingConnectionCustomSignaling *u_pSignaling = new wrap_ISteamNetworkingConnectionSignaling( params->pSignaling );
+    auto *u_pSignaling = params->pSignaling ? wrap_ISteamNetworkingConnectionSignaling::create( params->pSignaling ) : NULL;
+    if (params->pSignaling && !u_pSignaling)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     params->_ret = iface->ConnectP2PCustomSignaling( u_pSignaling, params->pPeerIdentity, params->nOptions, params->pOptions );
     return 0;
 }
@@ -496,7 +518,7 @@ static u_ISteamNetworkingConnectionCustomSignaling * U_CDECL wrap_create_connect
     /*ISteamNetworkingSockets*/void *local_interface, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort,
     int nRemoteVirtualPort )
 {
-    u_ISteamNetworkingConnectionCustomSignaling *cb_class_wrapper;
+    wrap_ISteamNetworkingConnectionSignaling *cb_class_wrapper;
     int iface_version;
     if (TRACE_ON(steamclient))
         fprintf( stderr, "trace:steamclient:wrap_create_connection_signaling_callback %p, %p, %d, %d, w_func %p.\n",
@@ -508,12 +530,17 @@ static u_ISteamNetworkingConnectionCustomSignaling * U_CDECL wrap_create_connect
         return NULL;
     }
 
-    cb_class_wrapper = new wrap_ISteamNetworkingConnectionSignaling();
+    cb_class_wrapper = wrap_ISteamNetworkingConnectionSignaling::create();
+    if (!cb_class_wrapper) return NULL;
     assert( create_connection_signaling_callback_sdk_version == 150 || create_connection_signaling_callback_sdk_version == 153 );
     iface_version = create_connection_signaling_callback_sdk_version == 150 ? 9 : 12 /* latest for now */;
-    queue_create_connection_signaling_callback( (w_create_connection_signaling_callback_func)create_connection_signaling_callback_w_func,
+    if (!queue_create_connection_signaling_callback( (w_create_connection_signaling_callback_func)create_connection_signaling_callback_w_func,
         local_interface, iface_version, identityPeer, nLocalVirtualPort, nRemoteVirtualPort,
-        wrap_ISteamNetworkingConnectionSignaling::set_win_create_connection_signaling_callback_result, (ULONG_PTR)cb_class_wrapper );
+        wrap_ISteamNetworkingConnectionSignaling::set_win_create_connection_signaling_callback_result, (ULONG_PTR)cb_class_wrapper ))
+    {
+        delete cb_class_wrapper;
+        return NULL;
+    }
     return cb_class_wrapper;
 }
 
@@ -677,7 +704,12 @@ static NTSTATUS ISteamNetworkingSockets_CreateListenSocketIP( Iface *iface, Para
 template< typename Iface, typename Params >
 static NTSTATUS ISteamNetworkingSockets_ConnectP2PCustomSignaling( Iface *iface, Params *params, bool wow64, u_SteamNetworkingMessage_t_153a const & )
 {
-    u_ISteamNetworkingConnectionCustomSignaling *u_pSignaling = new wrap_ISteamNetworkingConnectionSignaling( params->pSignaling );
+    auto *u_pSignaling = params->pSignaling ? wrap_ISteamNetworkingConnectionSignaling::create( params->pSignaling ) : NULL;
+    if (params->pSignaling && !u_pSignaling)
+    {
+        params->_ret = 0;
+        return 0;
+    }
     convert_SteamNetworkingConfigValue_t_array conv( params->pOptions, params->nOptions );
     params->_ret = iface->ConnectP2PCustomSignaling( u_pSignaling, params->pPeerIdentity, params->nRemoteVirtualPort, params->nOptions, conv.converted_options );
     return 0;

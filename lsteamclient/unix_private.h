@@ -38,15 +38,17 @@ extern void queue_cdecl_func_callback( w_cdecl_func func, void *data, uint32_t d
 typedef ULONG_PTR (*W_CDECL w_create_connection_signaling_callback_func)( void *local_iface, const SteamNetworkingIdentity *identityPeer,
                                                                           int nLocalVirtualPort, int nRemoteVirtualPort );
 
-extern void queue_create_connection_signaling_callback( w_create_connection_signaling_callback_func w_func,
+extern bool queue_create_connection_signaling_callback( w_create_connection_signaling_callback_func w_func,
         void *u_ISteamNetworkingSockets, int iface_version, const SteamNetworkingIdentity *identityPeer,
         int nLocalVirtualPort, int nRemoteVirtualPort, callback_set_result_func_t set_result_func, uint64_t context );
-extern void queue_connection_send_signal( uint64_t win_class,  uint32_t hConn, const SteamNetConnectionInfo_t_153a *info,
+extern bool queue_connection_send_signal( uint64_t win_class,  uint32_t hConn, const SteamNetConnectionInfo_t_153a *info,
                                           uint32_t cbMsg, const void *msg, callback_before_delivery_func_t before_delivery,
                                           callback_set_result_func_t set_result_func, uint64_t context );
-extern void queue_connection_release( uint64_t win_class, callback_before_delivery_func_t before_delivery,
+struct callback_entry;
+extern struct callback_entry *alloc_connection_release(void);
+extern void queue_connection_release( struct callback_entry *entry, callback_before_delivery_func_t before_delivery,
                                       callback_set_result_func_t set_result_func, uint64_t context );
-extern void queue_on_connect_request( uint64_t win_class, uint32_t hconn, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort, bool legacy,
+extern bool queue_on_connect_request( uint64_t win_class, uint32_t hconn, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort, bool legacy,
                                       callback_set_result_func_t set_result_func, uint64_t context );
 extern void queue_send_rejection_signal( uint64_t win_class, const SteamNetworkingIdentity *identityPeer, uint32_t cbMsg, const void *msg );
 

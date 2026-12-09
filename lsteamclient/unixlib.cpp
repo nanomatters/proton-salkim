@@ -160,7 +160,7 @@ void queue_vtable_callback_0_friends_responded( struct w_iface *w_iface, CSteamI
     pthread_mutex_unlock( &callbacks_lock );
 }
 
-void queue_create_connection_signaling_callback( w_create_connection_signaling_callback_func w_func,
+bool queue_create_connection_signaling_callback( w_create_connection_signaling_callback_func w_func,
         void *u_ISteamNetworkingSockets, int iface_version, const SteamNetworkingIdentity *identityPeer,
         int nLocalVirtualPort, int nRemoteVirtualPort, callback_set_result_func_t set_result_func,
         uint64_t context )
@@ -169,7 +169,7 @@ void queue_create_connection_signaling_callback( w_create_connection_signaling_c
     struct callback_entry *entry;
 
     size += sizeof(struct callback_entry);
-    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return;
+    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return false;
     entry->callback.type = CALL_CREATE_CONNECTION_SIGNALING;
     size -= offsetof( struct callback_entry, callback );
     entry->callback.size = size;
@@ -186,9 +186,10 @@ void queue_create_connection_signaling_callback( w_create_connection_signaling_c
     pthread_mutex_lock( &callbacks_lock );
     list_add_tail( &callbacks, &entry->entry );
     pthread_mutex_unlock( &callbacks_lock );
+    return true;
 }
 
-void queue_connection_send_signal( uint64_t win_class,  uint32_t hConn, const SteamNetConnectionInfo_t_153a *info,
+bool queue_connection_send_signal( uint64_t win_class,  uint32_t hConn, const SteamNetConnectionInfo_t_153a *info,
                                    uint32_t cbMsg, const void *msg, callback_before_delivery_func_t before_delivery,
                                    callback_set_result_func_t set_result_func, uint64_t context )
 {
@@ -196,7 +197,7 @@ void queue_connection_send_signal( uint64_t win_class,  uint32_t hConn, const St
     struct callback_entry *entry;
 
     size += sizeof(struct callback_entry);
-    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return;
+    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return false;
     entry->callback.type = CALL_IFACE_VTABLE_0_CONNECTION_SEND_SIGNAL;
     size -= offsetof( struct callback_entry, callback );
     entry->callback.size = size;
@@ -213,38 +214,36 @@ void queue_connection_send_signal( uint64_t win_class,  uint32_t hConn, const St
     pthread_mutex_lock( &callbacks_lock );
     list_add_tail( &callbacks, &entry->entry );
     pthread_mutex_unlock( &callbacks_lock );
+    return true;
 }
 
-void queue_connection_release( uint64_t win_class, callback_before_delivery_func_t before_delivery,
+struct callback_entry *alloc_connection_release(void)
+{
+    return (struct callback_entry *)calloc( 1, sizeof(struct callback_entry) );
+}
+
+void queue_connection_release( struct callback_entry *entry, callback_before_delivery_func_t before_delivery,
                                callback_set_result_func_t set_result_func, uint64_t context )
 {
-    uint32_t size = 0;
-    struct callback_entry *entry;
-
-    size += sizeof(struct callback_entry);
-    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return;
     entry->callback.type = CALL_IFACE_VTABLE_1_CONNECTION_RELEASE;
-    size -= offsetof( struct callback_entry, callback );
-    entry->callback.size = size;
+    entry->callback.size = sizeof(entry->callback);
     entry->before_delivery = before_delivery;
     entry->set_result = set_result_func;
     entry->context = context;
-
-    entry->callback.connection_release.win_class = win_class;
 
     pthread_mutex_lock( &callbacks_lock );
     list_add_tail( &callbacks, &entry->entry );
     pthread_mutex_unlock( &callbacks_lock );
 }
 
-void queue_on_connect_request( uint64_t win_class, uint32_t hconn, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort, bool legacy,
+bool queue_on_connect_request( uint64_t win_class, uint32_t hconn, const SteamNetworkingIdentity *identityPeer, int nLocalVirtualPort, bool legacy,
                                callback_set_result_func_t set_result_func, uint64_t context )
 {
     uint32_t size = 0;
     struct callback_entry *entry;
 
     size += sizeof(struct callback_entry);
-    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return;
+    if (!(entry = (struct callback_entry *)calloc( 1, size ))) return false;
     entry->callback.type = CALL_IFACE_VTABLE_0_ON_CONNECT_REQUEST;
     size -= offsetof( struct callback_entry, callback );
     entry->callback.size = size;
@@ -260,6 +259,7 @@ void queue_on_connect_request( uint64_t win_class, uint32_t hconn, const SteamNe
     pthread_mutex_lock( &callbacks_lock );
     list_add_tail( &callbacks, &entry->entry );
     pthread_mutex_unlock( &callbacks_lock );
+    return true;
 }
 
 void queue_send_rejection_signal( uint64_t win_class, const SteamNetworkingIdentity *identityPeer, uint32_t cbMsg, const void *msg )
