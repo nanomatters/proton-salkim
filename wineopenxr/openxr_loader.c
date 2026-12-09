@@ -214,6 +214,50 @@ static XrResult wine_openxr_init_once(void) {
   return XR_SUCCESS;
 }
 
+static char *read_vr_registry_string(HKEY key, const char *name)
+{
+  DWORD type, size;
+  char *value;
+
+  if (RegQueryValueExA(key, name, NULL, &type, NULL, &size) || type != REG_SZ || !size)
+    return NULL;
+  if (!(value = malloc(size))) return NULL;
+  if (RegQueryValueExA(key, name, NULL, &type, (BYTE *)value, &size) ||
+      type != REG_SZ || !size || value[size - 1]) {
+    free(value);
+    return NULL;
+  }
+  return value;
+}
+
+static XrResult get_cached_vr_extensions(HKEY key, char **instance_extensions, char **device_extensions,
+                                         uint32_t *vid, uint32_t *pid)
+{
+  char *name, *instance = NULL, *device = NULL;
+  unsigned int vendor, device_id;
+  int end = 0;
+  XrResult result = XR_ERROR_INITIALIZATION_FAILED;
+
+  if (!(name = read_vr_registry_string(key, "best_guess_vr_device"))) return result;
+  if (sscanf(name, "unmapped_PCIID:%4x:%4x%n", &vendor, &device_id, &end) != 2 || name[end])
+    goto done;
+  if (!(device = read_vr_registry_string(key, name))) goto done;
+  if (!(instance = read_vr_registry_string(key, "unmapped_openvr_vulkan_instance_extensions"))) goto done;
+
+  *vid = vendor;
+  *pid = device_id;
+  *instance_extensions = instance;
+  *device_extensions = device;
+  instance = device = NULL;
+  result = XR_SUCCESS;
+
+done:
+  free(name);
+  free(instance);
+  free(device);
+  return result;
+}
+
 static int get_extensions(HKEY vr_key, char **ret_instance_extensions, char **ret_device_extensions,
                           uint32_t *ret_physdev_vid, uint32_t *ret_physdev_pid) {
   PFN_xrGetVulkanInstanceExtensionsKHR pxrGetVulkanInstanceExtensionsKHR;
@@ -232,8 +276,6 @@ static int get_extensions(HKEY vr_key, char **ret_instance_extensions, char **re
   VkPhysicalDevice vk_physdev;
   VkPhysicalDeviceProperties vk_dev_props;
   struct xrGetVulkanDeviceExtensionsKHR_params params;
-  LSTATUS status;
-  char str[256];
   DWORD size;
 
   static const char *xr_extensions[] = {
@@ -291,44 +333,9 @@ static int get_extensions(HKEY vr_key, char **ret_instance_extensions, char **re
     return XR_ERROR_INITIALIZATION_FAILED;
   }
 
-  size = sizeof(str);
-  if (!(status = RegQueryValueExA(vr_key, "best_guess_vr_device", NULL, NULL, (BYTE *)str, &size)))
-  {
-    /* OpenVR was initialized without compositor running, use OpenVR registry info and don't attempt to initialize XR
-     * (avoid forcefully bringing compositor up). */
-    if (sscanf(str, "unmapped_PCIID:%04x:%04x", ret_physdev_vid, ret_physdev_pid ) != 2)
-    {
-      ERR("unexpected best_guess_vr_device %s.\n", debugstr_a(str));
-      return XR_ERROR_INITIALIZATION_FAILED;
-    }
-    TRACE("best_guess_vr_device %04x:%04x.\n", *ret_physdev_vid, *ret_physdev_pid);
-    if ((status = RegQueryValueExA(vr_key, str, NULL, NULL, NULL, &size)))
-    {
-      ERR( "%s not found.\n", debugstr_a(str));
-      return XR_ERROR_INITIALIZATION_FAILED;
-    }
-    *ret_device_extensions = malloc(size);
-    if ((status = RegQueryValueExA(vr_key, str, NULL, NULL, (BYTE *)*ret_device_extensions, &size)))
-    {
-      ERR( "%s not found.\n", debugstr_a(str));
-      return XR_ERROR_INITIALIZATION_FAILED;
-    }
-    TRACE("device extensions: %s.\n", debugstr_a(*ret_device_extensions));
-
-    if ((status = RegQueryValueExA(vr_key, "unmapped_openvr_vulkan_instance_extensions", NULL, NULL, NULL, &size)))
-    {
-      ERR( "%s not found.\n", debugstr_a(str));
-      return XR_ERROR_INITIALIZATION_FAILED;
-    }
-    *ret_instance_extensions = malloc(size);
-    if ((status = RegQueryValueExA(vr_key, "unmapped_openvr_vulkan_instance_extensions", NULL, NULL, (BYTE *)*ret_instance_extensions, &size)))
-    {
-      ERR( "%s not found.\n", debugstr_a(str));
-      return XR_ERROR_INITIALIZATION_FAILED;
-    }
-    TRACE("instance extensions: %s.\n", debugstr_a(*ret_instance_extensions));
-    return XR_SUCCESS;
-  }
+  if (!RegQueryValueExA(vr_key, "best_guess_vr_device", NULL, NULL, NULL, &size))
+    return get_cached_vr_extensions(vr_key, ret_instance_extensions, ret_device_extensions,
+                                    ret_physdev_vid, ret_physdev_pid);
 
   strcpy(xrCreateInfo.applicationInfo.applicationName, "wineopenxr test instance");
   strcpy(xrCreateInfo.applicationInfo.engineName, "wineopenxr test instance");
@@ -2118,6 +2125,8 @@ BOOL CDECL wineopenxr_init_registry(void)
         if ((status = RegSetValueExA( vr_key, "openxr_vulkan_device_pid", 0, REG_DWORD,
                                       (BYTE *)&pid, sizeof(pid) )))
             ERR( "Could not set openxr_vulkan_device_pid value, status %#lx.\n", status );
+        free( xr_inst_ext );
+        free( xr_dev_ext );
     }
 
     TRACE( "Initialized OpenXR registry entries\n" );
