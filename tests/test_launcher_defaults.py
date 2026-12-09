@@ -47,11 +47,60 @@ class LauncherDefaults(unittest.TestCase):
             exec(compile_statements(statements), namespace)
         return session
 
-    def test_dating_defaults(self):
-        session = self.wow64("4005300")
-        self.assertEqual(session.env["PROTON_USE_WOW64"], "1")
-        self.assertEqual(session.env["WINEARCH"], "wow64")
-        self.assertIn("wow64", session.compat_config)
+    def test_game_wow64_defaults(self):
+        for appid in ("4005300", "747920", "518920", "457420"):
+            with self.subTest(appid=appid):
+                session = self.wow64(appid)
+                self.assertEqual(session.env["PROTON_USE_WOW64"], "1")
+                self.assertEqual(session.env["WINEARCH"], "wow64")
+                self.assertIn("wow64", session.compat_config)
+                self.assertNotIn("WINEARCH", self.wow64(appid, override="0").env)
+
+    def test_cpu_limit_default(self):
+        table = next(node for node in TREE.body if isinstance(node, ast.Assign)
+                     and any(isinstance(target, ast.Name) and target.id == "default_cpu_limit"
+                             for target in node.targets))
+        namespace = {}
+        exec(compile_statements([table]), namespace)
+        self.assertEqual(namespace["default_cpu_limit"]["607890"], "16")
+
+    def test_darktide_startup_window_default(self):
+        block = next(node for node in INIT_SESSION.body if isinstance(node, ast.If)
+                     and has_string(node, "WINE_IGNORE_STARTUP_SHOW_WINDOW"))
+        for appid in ("1361210", "0"):
+            for override in (None, "", "0", "1"):
+                with self.subTest(appid=appid, override=override):
+                    environment = {"SteamGameId": appid}
+                    if override is not None:
+                        environment["WINE_IGNORE_STARTUP_SHOW_WINDOW"] = override
+                    exec(compile_statements([block]), {"self": SimpleNamespace(env=environment)})
+                    expected = "1" if appid == "1361210" and override is None else override
+                    self.assertEqual(environment.get("WINE_IGNORE_STARTUP_SHOW_WINDOW"), expected)
+
+    def test_compatibility_lists(self):
+        config = next(node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "default_compat_config")
+        flags = ("noopwr", "noopwrx11", "noxalia")
+        blocks = [node for node in ast.walk(config) if isinstance(node, ast.If)
+                  and any(isinstance(statement, ast.Expr) and
+                          any(has_string(statement, flag) for flag in flags)
+                          for statement in node.body)]
+        for appid, expected in (("4520000", {"noopwr"}), ("5187730", {"noopwr"}),
+                                ("5270630", {"noopwr"}), ("1172620", {"noopwrx11"}),
+                                ("230410", {"noopwr"}), ("3285880", {"noxalia"}), ("0", set())):
+            with self.subTest(appid=appid):
+                namespace = {"appid": appid, "ret": set()}
+                exec(compile_statements(blocks), namespace)
+                self.assertEqual(namespace["ret"], expected)
+
+    def test_resolution_limit_default(self):
+        block = next(node for node in INIT_SESSION.body if isinstance(node, ast.If)
+                     and has_string(node, "PROTON_LIMIT_RESOLUTIONS"))
+        for appid in ("229480", "0"):
+            environment = {}
+            with patch.dict(os.environ, {"SteamGameId": appid}, clear=True):
+                exec(compile_statements([block]), {"self": SimpleNamespace(env=environment), "os": os})
+            self.assertEqual(environment.get("PROTON_LIMIT_RESOLUTIONS"), "32" if appid == "229480" else None)
 
     def test_explicit_wow64_choices(self):
         for value in ("0", "", "1"):

@@ -38,6 +38,8 @@ class GraphicsLicenseTests(unittest.TestCase):
                 "dxvk/subprojects/libdisplay-info/data/COPYING.hwdata",
                 "extras/dxvk-low-latency/LICENSE",
                 "extras/dxvk-sarek/LICENSE",
+                "dxvk-igdext/LICENSE.md",
+                "dxvk-igdext/dxvk-igdext_third-party-programs.md",
             ):
                 self.assertTrue((installed / path).is_file(), path)
             for notice in installed.rglob("*"):
