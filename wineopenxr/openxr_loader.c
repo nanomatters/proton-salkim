@@ -1137,21 +1137,22 @@ static void release_d3d12_resources(wine_XrSwapchain *swapchain, uint32_t image_
   wine_XrInstance *instance = swapchain->session->instance;
   XrSwapchainImageD3D12KHR *d3d12_images = (XrSwapchainImageD3D12KHR *)swapchain->images;
   UINT i;
-  if (!image_count) {
-    return;
-  }
 
   for (i = 0; i < image_count; i++) {
-    if (d3d12_images[i].texture) {
+    if (d3d12_images && d3d12_images[i].texture)
       d3d12_images[i].texture->lpVtbl->Release(d3d12_images[i].texture);
-    }
+    if (swapchain->cmd_release && swapchain->cmd_release[i])
+      vkFreeCommandBuffers(instance->vk_device, instance->vk_command_pool, 1, &swapchain->cmd_release[i]);
+    if (swapchain->cmd_acquire && swapchain->cmd_acquire[i])
+      vkFreeCommandBuffers(instance->vk_device, instance->vk_command_pool, 1, &swapchain->cmd_acquire[i]);
   }
-  vkFreeCommandBuffers(instance->vk_device, instance->vk_command_pool, image_count, swapchain->cmd_release);
-  vkFreeCommandBuffers(instance->vk_device, instance->vk_command_pool, image_count, swapchain->cmd_acquire);
   free(swapchain->cmd_release);
   free(swapchain->cmd_acquire);
   free(swapchain->acquired);
   free(swapchain->acquired_indices);
+  swapchain->cmd_release = swapchain->cmd_acquire = NULL;
+  swapchain->acquired = NULL;
+  swapchain->acquired_indices = NULL;
 }
 
 static void destroy_wine_swapchain(wine_XrSwapchain *wine_swapchain)
@@ -1283,7 +1284,6 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
   wine_XrInstance *wine_instance = wine_swapchain->session->instance;
   XrSwapchainImageVulkanKHR *our_vk;
   HRESULT hr;
-  size_t image_size = 0;
   uint32_t i;
   struct xrEnumerateSwapchainImages_params params = {
       .swapchain = (XrSwapchain)(uintptr_t)wine_swapchain,
@@ -1332,7 +1332,11 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
         return params.result;
     }
 
-    our_vk = malloc(sizeof(*our_vk) * image_count);
+    if (!image_count) {
+      *imageCountOutput = 0;
+      return XR_SUCCESS;
+    }
+    if (!(our_vk = calloc(image_count, sizeof(*our_vk)))) return XR_ERROR_OUT_OF_MEMORY;
     for (i = 0; i < image_count; ++i) {
       our_vk[i].type = XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR;
       our_vk[i].next = NULL;
@@ -1377,14 +1381,17 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
       desc.MiscFlags = 0;
       desc.TextureLayout = D3D11_TEXTURE_LAYOUT_UNDEFINED;
 
-      our_d3d11 = malloc(sizeof(XrSwapchainImageD3D11KHR) * image_count);
+      if (!(our_d3d11 = calloc(image_count, sizeof(*our_d3d11)))) {
+        free(our_vk);
+        return XR_ERROR_OUT_OF_MEMORY;
+      }
       for (i = 0; i < image_count; ++i) {
         hr = wine_instance->dxvk_device->lpVtbl->CreateTexture2DFromVkImage(wine_instance->dxvk_device, &desc,
                                                                             our_vk[i].image, &our_d3d11[i].texture);
         if (FAILED(hr)) {
           UINT j;
           for (j = 0; j < i; ++j) {
-            our_d3d11[i].texture->lpVtbl->Release(our_d3d11[i].texture);
+            our_d3d11[j].texture->lpVtbl->Release(our_d3d11[j].texture);
           }
           free(our_d3d11);
           free(our_vk);
@@ -1396,7 +1403,7 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
       wine_swapchain->images = (XrSwapchainImageBaseHeader *)our_d3d11;
     } else if (wine_swapchain->session->session_type == SESSION_TYPE_D3D12) {
       XrSwapchainImageD3D12KHR *our_d3d12;
-      D3D12_RESOURCE_DESC1 desc;
+      D3D12_RESOURCE_DESC1 desc = {0};
       ID3D12DeviceExt1 *device_ext;
       HRESULT hr = wine_instance->d3d12_device->lpVtbl->QueryInterface(wine_instance->d3d12_device,
                                                                        &IID_ID3D12DeviceExt1, (void **)&device_ext);
@@ -1416,6 +1423,7 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
       };
       if (FAILED(hr)) {
         ERR("Cannot get vkd3d-proton interface: %#lx.\n", hr);
+        free(our_vk);
         return XR_ERROR_VALIDATION_FAILURE;
       }
 
@@ -1449,7 +1457,12 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
       if (wine_swapchain->usage_flags & XR_SWAPCHAIN_USAGE_UNORDERED_ACCESS_BIT)
         desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
-      our_d3d12 = calloc(1, sizeof(XrSwapchainImageD3D12KHR) * image_count);
+      if (!(our_d3d12 = calloc(image_count, sizeof(*our_d3d12)))) {
+        device_ext->lpVtbl->Release(device_ext);
+        free(our_vk);
+        return XR_ERROR_OUT_OF_MEMORY;
+      }
+      wine_swapchain->images = (XrSwapchainImageBaseHeader *)our_d3d12;
       for (i = 0; i < image_count; ++i) {
         hr = device_ext->lpVtbl->CreateResourceFromBorrowedHandle(device_ext, &desc, our_vk[i].image,
                                                                   &our_d3d12[i].texture);
@@ -1463,14 +1476,16 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
       device_ext->lpVtbl->Release(device_ext);
 
       if (succeeded) {
-        wine_swapchain->acquired = calloc(1, sizeof(BOOL) * image_count);
-        wine_swapchain->acquired_indices = malloc(sizeof(uint32_t) * (image_count + 1));
+        wine_swapchain->acquired = calloc(image_count, sizeof(BOOL));
+        wine_swapchain->acquired_indices = calloc(image_count, sizeof(uint32_t));
         wine_swapchain->acquired_count = wine_swapchain->acquired_start = 0;
-        wine_swapchain->images = (XrSwapchainImageBaseHeader *)our_d3d12;
 
-        wine_swapchain->cmd_release = calloc(1, sizeof(VkCommandBuffer) * image_count);
-        wine_swapchain->cmd_acquire = calloc(1, sizeof(VkCommandBuffer) * image_count);
-        for (i = 0; i < image_count; i++) {
+        wine_swapchain->cmd_release = calloc(image_count, sizeof(VkCommandBuffer));
+        wine_swapchain->cmd_acquire = calloc(image_count, sizeof(VkCommandBuffer));
+        if (!wine_swapchain->acquired || !wine_swapchain->acquired_indices ||
+            !wine_swapchain->cmd_release || !wine_swapchain->cmd_acquire)
+          succeeded = FALSE;
+        for (i = 0; succeeded && !wine_swapchain->app_consumed && i < image_count; i++) {
           VkImageLayout d3d12_vk_layout;
           wine_instance->d3d12_device->lpVtbl->GetVulkanImageLayout(wine_instance->d3d12_device, our_d3d12[i].texture,
                                                                     incoming_state, &d3d12_vk_layout);
@@ -1498,12 +1513,19 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
   }
 
   *imageCountOutput = wine_swapchain->image_count;
+  if (!imageCapacityInput) return XR_SUCCESS;
+  if (imageCapacityInput < wine_swapchain->image_count) return XR_ERROR_SIZE_INSUFFICIENT;
+
+  /* The application owns the type and next fields of every output structure. */
   if (wine_swapchain->session->session_type == SESSION_TYPE_D3D11) {
-    image_size = sizeof(XrSwapchainImageD3D11KHR);
-  } else if (wine_swapchain->session->session_type == SESSION_TYPE_D3D12) {
-    image_size = sizeof(XrSwapchainImageD3D12KHR);
+    XrSwapchainImageD3D11KHR *dst = (XrSwapchainImageD3D11KHR *)images;
+    XrSwapchainImageD3D11KHR *src = (XrSwapchainImageD3D11KHR *)wine_swapchain->images;
+    for (i = 0; i < wine_swapchain->image_count; ++i) dst[i].texture = src[i].texture;
+  } else {
+    XrSwapchainImageD3D12KHR *dst = (XrSwapchainImageD3D12KHR *)images;
+    XrSwapchainImageD3D12KHR *src = (XrSwapchainImageD3D12KHR *)wine_swapchain->images;
+    for (i = 0; i < wine_swapchain->image_count; ++i) dst[i].texture = src[i].texture;
   }
-  memcpy(images, wine_swapchain->images, image_size * min(wine_swapchain->image_count, imageCapacityInput));
   return XR_SUCCESS;
 }
 
