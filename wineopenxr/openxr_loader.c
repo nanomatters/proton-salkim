@@ -1097,6 +1097,11 @@ XrResult WINAPI xrCreateAppConsumedSwapchainEXT(XrSession session, const XrAppCo
 
   prop_params.appConsumedSwapchain = (XrAppConsumedSwapchainEXT)(ULONG_PTR)wine_swapchain;
   UNIX_CALL_CHECKED(xrGetAppConsumedSwapchainPropertiesEXT, &prop_params);
+  if (XR_SUCCEEDED(prop_params.result) &&
+      (wine_session->session_type == SESSION_TYPE_D3D11 || wine_session->session_type == SESSION_TYPE_D3D12)) {
+    props.format = map_format_vulkan_to_dxgi(props.format);
+    if (props.format == DXGI_FORMAT_UNKNOWN) prop_params.result = XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+  }
   if (XR_FAILED(prop_params.result)) {
     struct xrDestroyAppConsumedSwapchainEXT_params destroy_params = { .appConsumedSwapchain = (XrAppConsumedSwapchainEXT)(ULONG_PTR)wine_swapchain };
 
@@ -1109,8 +1114,6 @@ XrResult WINAPI xrCreateAppConsumedSwapchainEXT(XrSession session, const XrAppCo
   wine_swapchain->app_consumed = TRUE;
   wine_swapchain->usage_flags = props.usageFlags;
   wine_swapchain->format = props.format;
-  if (wine_session->session_type == SESSION_TYPE_D3D11 || wine_session->session_type == SESSION_TYPE_D3D12)
-    wine_swapchain->format = map_format_vulkan_to_dxgi(wine_swapchain->format);
   wine_swapchain->width = props.width;
   wine_swapchain->height = props.height;
   wine_swapchain->array_size = props.arraySize;
@@ -1482,7 +1485,7 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
       }
       device_ext->lpVtbl->Release(device_ext);
 
-      if (succeeded) {
+      if (succeeded && !wine_swapchain->app_consumed) {
         wine_swapchain->acquired = calloc(image_count, sizeof(BOOL));
         wine_swapchain->acquired_indices = calloc(image_count, sizeof(uint32_t));
         wine_swapchain->acquired_count = wine_swapchain->acquired_start = 0;
@@ -1492,7 +1495,7 @@ static XrResult WINAPI enumerate_swapchain_images(wine_XrSwapchain *wine_swapcha
         if (!wine_swapchain->acquired || !wine_swapchain->acquired_indices ||
             !wine_swapchain->cmd_release || !wine_swapchain->cmd_acquire)
           succeeded = FALSE;
-        for (i = 0; succeeded && !wine_swapchain->app_consumed && i < image_count; i++) {
+        for (i = 0; succeeded && i < image_count; i++) {
           VkImageLayout d3d12_vk_layout;
           wine_instance->d3d12_device->lpVtbl->GetVulkanImageLayout(wine_instance->d3d12_device, our_d3d12[i].texture,
                                                                     incoming_state, &d3d12_vk_layout);
