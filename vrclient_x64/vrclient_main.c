@@ -531,8 +531,9 @@ static struct w_iface *ivrclientcore_get_generic_interface( struct u_iface objec
 static void destroy_compositor_data(void)
 {
     TRACE("Destroying compositor data.\n");
-    free_compositor_data_d3d12_device();
-    memset(&compositor_data, 0, sizeof(compositor_data));
+    free_overlay_data();
+    if (free_compositor_data_d3d12_device( &compositor_data ))
+        memset(&compositor_data, 0, sizeof(compositor_data));
 }
 
 static void ivrclientcore_cleanup( struct client_core_data *user_data )
@@ -621,10 +622,11 @@ w_Texture_t vrclient_translate_texture_d3d12( const w_Texture_t *texture, w_VRVu
             resource_desc.Format, resource_desc.Width, resource_desc.Height, resource_desc.MipLevels,
             resource_desc.DepthOrArraySize, resource_desc.SampleDesc.Count, vk_format);
 
-    d3d12_device->lpVtbl->GetVulkanHandles(d3d12_device, &vkdata->m_pInstance, &vkdata->m_pPhysicalDevice, &vkdata->m_pDevice);
-    d3d12_device->lpVtbl->GetVulkanQueueInfo(d3d12_device, d3d12_queue, &vkdata->m_pQueue, &vkdata->m_nQueueFamilyIndex);
+    if (FAILED(d3d12_device->lpVtbl->GetVulkanHandles(d3d12_device, &vkdata->m_pInstance, &vkdata->m_pPhysicalDevice, &vkdata->m_pDevice)) ||
+        FAILED(d3d12_device->lpVtbl->GetVulkanQueueInfo(d3d12_device, d3d12_queue, &vkdata->m_pQueue, &vkdata->m_nQueueFamilyIndex)) ||
+        FAILED(d3d12_device->lpVtbl->GetVulkanResourceInfo(d3d12_device, d3d12_resource, (UINT64*)&image_handle, &buffer_offset)))
+        return *texture;
     d3d12_device->lpVtbl->GetVulkanImageLayout(d3d12_device, d3d12_resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, image_layout);
-    d3d12_device->lpVtbl->GetVulkanResourceInfo(d3d12_device, d3d12_resource, (UINT64*)&image_handle, &buffer_offset);
 
     /* For now, only these fields are used. */
     image_info->mipLevels = resource_desc.MipLevels;

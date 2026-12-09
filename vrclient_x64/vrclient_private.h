@@ -67,6 +67,8 @@ struct compositor_data
 #undef X
     VkDevice vk_device;
     VkQueue vk_queue;
+    HMODULE vulkan_module;
+    uint32_t vk_queue_family;
     VkCommandPool vk_command_pool;
     VkCommandBuffer vk_command_buffers[12];
     VkFence vk_fences[12];
@@ -106,10 +108,13 @@ extern iface_destructor find_iface_destructor( const char *iface_version );
 extern void init_rtti( char *base );
 
 struct w_iface *create_win_interface( const char *name, struct u_iface u_iface );
-void compositor_data_set_d3d12_device( ID3D12DXVKInteropDevice *d3d12_device, ID3D12DXVKInteropDevice2 *d3d12_device2,
-                                              ID3D12CommandQueue *d3d12_queue, const w_VRVulkanTextureData_t *vkdata);
-void free_compositor_data_d3d12_device(void);
-void transition_image_layout(VkImage image, const VkImageSubresourceRange *subres, VkImageLayout from_layout, VkImageLayout to_layout);
+BOOL compositor_data_set_d3d12_device( struct compositor_data *data, ID3D12DXVKInteropDevice *d3d12_device,
+                                       ID3D12DXVKInteropDevice2 *d3d12_device2, ID3D12CommandQueue *d3d12_queue,
+                                       const w_VRVulkanTextureData_t *vkdata );
+BOOL free_compositor_data_d3d12_device( struct compositor_data *data );
+BOOL transition_image_layout( struct compositor_data *data, VkImage image, const VkImageSubresourceRange *subres,
+                              VkImageLayout from_layout, VkImageLayout to_layout );
+void free_overlay_data(void);
 
 extern void *get_unix_buffer( struct u_buffer buf );
 

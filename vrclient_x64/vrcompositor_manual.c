@@ -168,37 +168,49 @@ static void free_compositor_texture_dxvk( struct submit_state *state )
     state->dxvk_surface->lpVtbl->Release( state->dxvk_surface );
 }
 
-void free_compositor_data_d3d12_device(void)
+BOOL free_compositor_data_d3d12_device( struct compositor_data *data )
 {
-    if (!compositor_data.vk_device) return;
+    unsigned int i;
 
-    for (int i = 0; i < ARRAY_SIZE(compositor_data.vk_fences); i++)
+    if (!data->vk_device) return TRUE;
+    for (i = 0; i < ARRAY_SIZE(data->vk_fences); ++i)
     {
-        if (compositor_data.vk_fences[i] == VK_NULL_HANDLE)
-            continue;
-        compositor_data.p_vkDestroyFence(compositor_data.vk_device, compositor_data.vk_fences[i], NULL);
+        VkResult ret;
+        if (!data->vk_fences[i]) continue;
+        ret = data->p_vkWaitForFences(data->vk_device, 1, &data->vk_fences[i], VK_TRUE, 1000000000);
+        if (ret != VK_SUCCESS && ret != VK_ERROR_DEVICE_LOST)
+        {
+            WARN("VR transition fence wait failed: %d.\n", ret);
+            return FALSE;
+        }
     }
-    compositor_data.p_vkFreeCommandBuffers(compositor_data.vk_device, compositor_data.vk_command_pool, 3, compositor_data.vk_command_buffers);
-    compositor_data.p_vkDestroyCommandPool(compositor_data.vk_device, compositor_data.vk_command_pool, NULL);
+    for (i = 0; i < ARRAY_SIZE(data->vk_fences); ++i)
+        if (data->vk_fences[i]) data->p_vkDestroyFence(data->vk_device, data->vk_fences[i], NULL);
+    if (data->vk_command_pool)
+        data->p_vkDestroyCommandPool(data->vk_device, data->vk_command_pool, NULL);
 
-    assert( !compositor_data.d3d12_device2 || (void *)compositor_data.d3d12_device2 == (void *)compositor_data.d3d12_device );
-    IUnknown_Release(compositor_data.d3d12_device);
-    IUnknown_Release(compositor_data.d3d12_queue);
-    compositor_data.d3d12_device = NULL;
-    compositor_data.d3d12_device2 = NULL;
-    compositor_data.d3d12_queue = NULL;
-    compositor_data.vk_device = VK_NULL_HANDLE;
-    compositor_data.vk_queue = VK_NULL_HANDLE;
-    compositor_data.command_buffer_index = 0;
-    memset(compositor_data.vk_fences, 0, sizeof(compositor_data.vk_fences));
-    memset(compositor_data.vk_command_buffers, 0, sizeof(compositor_data.vk_command_buffers));
+    assert( !data->d3d12_device2 || (void *)data->d3d12_device2 == (void *)data->d3d12_device );
+    IUnknown_Release(data->d3d12_device);
+    IUnknown_Release(data->d3d12_queue);
+    data->d3d12_device = NULL;
+    data->d3d12_device2 = NULL;
+    data->d3d12_queue = NULL;
+    data->vk_device = VK_NULL_HANDLE;
+    data->vk_queue = VK_NULL_HANDLE;
+    data->vk_command_pool = VK_NULL_HANDLE;
+    if (data->vulkan_module) FreeLibrary(data->vulkan_module);
+    data->vulkan_module = NULL;
+    data->command_buffer_index = 0;
+    memset(data->vk_fences, 0, sizeof(data->vk_fences));
+    memset(data->vk_command_buffers, 0, sizeof(data->vk_command_buffers));
+    return TRUE;
 }
 
-void compositor_data_set_d3d12_device( ID3D12DXVKInteropDevice *d3d12_device, ID3D12DXVKInteropDevice2 *d3d12_device2,
+BOOL compositor_data_set_d3d12_device( struct compositor_data *data, ID3D12DXVKInteropDevice *d3d12_device,
+                                       ID3D12DXVKInteropDevice2 *d3d12_device2,
                                               ID3D12CommandQueue *d3d12_queue, const w_VRVulkanTextureData_t *vkdata)
 {
         const WCHAR winevulkan_dll[] = L"winevulkan.dll";
-        HMODULE winevulkan = NULL;
         PFN_vkGetDeviceProcAddr p_vkGetDeviceProcAddr = NULL;
         VkCommandPoolCreateInfo create_info = {
             .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -209,45 +221,52 @@ void compositor_data_set_d3d12_device( ID3D12DXVKInteropDevice *d3d12_device, ID
         VkCommandBufferAllocateInfo allocate_info = {
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
             .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            .commandBufferCount = ARRAY_SIZE(compositor_data.vk_command_buffers),
+            .commandBufferCount = ARRAY_SIZE(data->vk_command_buffers),
         };
 
-        if (compositor_data.d3d12_device == d3d12_device)
+        if (!vkdata->m_pDevice || !vkdata->m_pQueue || !vkdata->m_nImage) return FALSE;
+        if (data->d3d12_device == d3d12_device && data->vk_queue_family == vkdata->m_nQueueFamilyIndex)
         {
-            assert( compositor_data.d3d12_device2 == d3d12_device2 );
-            if (compositor_data.d3d12_queue != d3d12_queue)
+            assert( data->d3d12_device2 == d3d12_device2 );
+            if (data->d3d12_queue != d3d12_queue)
             {
-                IUnknown_Release(compositor_data.d3d12_queue);
-                compositor_data.d3d12_queue = d3d12_queue;
+                IUnknown_Release(data->d3d12_queue);
+                data->d3d12_queue = d3d12_queue;
                 IUnknown_AddRef(d3d12_queue);
-                compositor_data.vk_queue = vkdata->m_pQueue;
+                data->vk_queue = vkdata->m_pQueue;
             }
-            return;
+            return TRUE;
         }
 
-        free_compositor_data_d3d12_device();
-        compositor_data.d3d12_device = d3d12_device;
-        compositor_data.d3d12_device2 = d3d12_device2;
-        compositor_data.d3d12_queue = d3d12_queue;
-        IUnknown_AddRef(compositor_data.d3d12_device);
-        IUnknown_AddRef(compositor_data.d3d12_queue);
+        if (!free_compositor_data_d3d12_device(data)) return FALSE;
+        data->d3d12_device = d3d12_device;
+        data->d3d12_device2 = d3d12_device2;
+        data->d3d12_queue = d3d12_queue;
+        IUnknown_AddRef(data->d3d12_device);
+        IUnknown_AddRef(data->d3d12_queue);
 
-        compositor_data.vk_device = vkdata->m_pDevice;
-        compositor_data.vk_queue = vkdata->m_pQueue;
+        data->vk_device = vkdata->m_pDevice;
+        data->vk_queue = vkdata->m_pQueue;
+        data->vk_queue_family = vkdata->m_nQueueFamilyIndex;
 
-        winevulkan = LoadLibraryW(winevulkan_dll);
-        p_vkGetDeviceProcAddr = (void *)GetProcAddress(winevulkan, "vkGetDeviceProcAddr");
-#define X(proc) compositor_data.p_##proc = (void *)p_vkGetDeviceProcAddr(compositor_data.vk_device, #proc);
+        if (!(data->vulkan_module = LoadLibraryW(winevulkan_dll))) goto failed;
+        if (!(p_vkGetDeviceProcAddr = (void *)GetProcAddress(data->vulkan_module, "vkGetDeviceProcAddr"))) goto failed;
+#define X(proc) if (!(data->p_##proc = (void *)p_vkGetDeviceProcAddr(data->vk_device, #proc))) goto failed;
         VK_PROCS
 #undef X
 
-        compositor_data.p_vkCreateCommandPool(compositor_data.vk_device, &create_info, NULL, &compositor_data.vk_command_pool);
+        if (data->p_vkCreateCommandPool(data->vk_device, &create_info, NULL, &data->vk_command_pool) != VK_SUCCESS) goto failed;
 
-        allocate_info.commandPool = compositor_data.vk_command_pool;
-        compositor_data.p_vkAllocateCommandBuffers(compositor_data.vk_device, &allocate_info, compositor_data.vk_command_buffers);
+        allocate_info.commandPool = data->vk_command_pool;
+        if (data->p_vkAllocateCommandBuffers(data->vk_device, &allocate_info, data->vk_command_buffers) != VK_SUCCESS) goto failed;
+        return TRUE;
+
+failed:
+        free_compositor_data_d3d12_device(data);
+        return FALSE;
 }
 
-void transition_image_layout(VkImage image, const VkImageSubresourceRange *subres, VkImageLayout from_layout, VkImageLayout to_layout)
+BOOL transition_image_layout( struct compositor_data *data, VkImage image, const VkImageSubresourceRange *subres, VkImageLayout from_layout, VkImageLayout to_layout)
 {
     VkCommandBufferBeginInfo begin_info = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -264,15 +283,16 @@ void transition_image_layout(VkImage image, const VkImageSubresourceRange *subre
         .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
         .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT,
     };
-    VkCommandBuffer command_buffer = compositor_data.vk_command_buffers[compositor_data.command_buffer_index];
-    VkFence *fence = &compositor_data.vk_fences[compositor_data.command_buffer_index];
+    VkCommandBuffer command_buffer = data->vk_command_buffers[data->command_buffer_index];
+    VkFence *fence = &data->vk_fences[data->command_buffer_index];
     VkSubmitInfo submit_info = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = 1,
         .pCommandBuffers = &command_buffer,
     };
 
-    if (from_layout == to_layout) return;
+    if (from_layout == to_layout) return TRUE;
+    if (!data->vk_device || !data->vk_command_pool) return FALSE;
 
     if (*fence == VK_NULL_HANDLE)
     {
@@ -281,25 +301,31 @@ void transition_image_layout(VkImage image, const VkImageSubresourceRange *subre
             .pNext = NULL,
             .flags = 0
         };
-        if (compositor_data.p_vkCreateFence(compositor_data.vk_device, &create_info, NULL, fence) != VK_SUCCESS)
+        if (data->p_vkCreateFence(data->vk_device, &create_info, NULL, fence) != VK_SUCCESS)
         {
             ERR("Cannot create fence\n");
-            return;
+            return FALSE;
         }
     }
-    else if (compositor_data.p_vkWaitForFences(compositor_data.vk_device, 1, fence, VK_FALSE, 1000000000) != VK_SUCCESS)
+    else if (data->p_vkWaitForFences(data->vk_device, 1, fence, VK_FALSE, 1000000000) != VK_SUCCESS)
     {
         ERR("Failed to wait for fence\n");
-        return;
+        return FALSE;
     }
 
-    compositor_data.p_vkResetFences(compositor_data.vk_device, 1, fence);
-    compositor_data.p_vkBeginCommandBuffer(command_buffer, &begin_info);
-    compositor_data.p_vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
+    if (data->p_vkResetFences(data->vk_device, 1, fence) != VK_SUCCESS ||
+        data->p_vkBeginCommandBuffer(command_buffer, &begin_info) != VK_SUCCESS) goto failed;
+    data->p_vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
             0, 0, NULL, 0, NULL, 1, &barrier);
-    compositor_data.p_vkEndCommandBuffer(command_buffer);
-    compositor_data.p_vkQueueSubmit(compositor_data.vk_queue, 1, &submit_info, *fence);
-    compositor_data.command_buffer_index = (compositor_data.command_buffer_index + 1) % ARRAY_SIZE(compositor_data.vk_command_buffers);
+    if (data->p_vkEndCommandBuffer(command_buffer) != VK_SUCCESS ||
+        data->p_vkQueueSubmit(data->vk_queue, 1, &submit_info, *fence) != VK_SUCCESS) goto failed;
+    data->command_buffer_index = (data->command_buffer_index + 1) % ARRAY_SIZE(data->vk_command_buffers);
+    return TRUE;
+
+failed:
+    data->p_vkDestroyFence(data->vk_device, *fence, NULL);
+    *fence = VK_NULL_HANDLE;
+    return FALSE;
 }
 
 static const w_Texture_t *load_compositor_texture_d3d12( uint32_t eye, const w_Texture_t *texture, uint32_t *flags,
@@ -316,7 +342,7 @@ static const w_Texture_t *load_compositor_texture_d3d12( uint32_t eye, const w_T
 
     TRACE( "texture = %p\n", texture );
 
-    if (!(resource_iface = texture_data->m_pResource) || !(queue_iface = texture_data->m_pCommandQueue))
+    if (!texture_data || !(resource_iface = texture_data->m_pResource) || !(queue_iface = texture_data->m_pCommandQueue))
     {
         WARN( "Invalid D3D12 texture %p.\n", texture );
         return texture;
@@ -336,6 +362,12 @@ static const w_Texture_t *load_compositor_texture_d3d12( uint32_t eye, const w_T
 
     state->texture.texture = vrclient_translate_texture_d3d12( texture, &vkdata, state->d3d12_device, resource_iface, queue_iface, &state->image_layout,
                                                                &image_info );
+    if (state->texture.texture.eType != TextureType_Vulkan)
+    {
+        IUnknown_Release(state->d3d12_device);
+        state->d3d12_device = NULL;
+        return texture;
+    }
 
     state->vkdata.m_nImage = vkdata.m_nImage;
     state->vkdata.m_pDevice = vkdata.m_pDevice;
@@ -356,7 +388,12 @@ static const w_Texture_t *load_compositor_texture_d3d12( uint32_t eye, const w_T
     if (*flags & ~supported_flags) FIXME( "Unhandled flags %#x.\n", *flags );
 
     state->d3d12_queue = queue_iface;
-    compositor_data_set_d3d12_device(state->d3d12_device, state->d3d12_device2, state->d3d12_queue, &vkdata);
+    if (!compositor_data_set_d3d12_device( &compositor_data, state->d3d12_device, state->d3d12_device2, state->d3d12_queue, &vkdata ))
+    {
+        IUnknown_Release(state->d3d12_device);
+        state->d3d12_device = NULL;
+        return texture;
+    }
     IUnknown_Release(state->d3d12_device);
 
     if (image_info.arrayLayers > 1 || array_index != ~0u)
@@ -373,8 +410,18 @@ static const w_Texture_t *load_compositor_texture_d3d12( uint32_t eye, const w_T
     state->subresources.baseArrayLayer = 0;
     state->subresources.layerCount = image_info.arrayLayers;
 
-    state->d3d12_device->lpVtbl->LockCommandQueue( state->d3d12_device, queue_iface );
-    transition_image_layout((VkImage)state->vkdata.m_nImage, &state->subresources, state->image_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    if (FAILED(state->d3d12_device->lpVtbl->LockCommandQueue( state->d3d12_device, queue_iface )))
+    {
+        state->d3d12_device = NULL;
+        return texture;
+    }
+    if (!transition_image_layout( &compositor_data, (VkImage)state->vkdata.m_nImage, &state->subresources,
+                                  state->image_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL ))
+    {
+        state->d3d12_device->lpVtbl->UnlockCommandQueue( state->d3d12_device, queue_iface );
+        state->d3d12_device = NULL;
+        return texture;
+    }
     if (*flags & Submit_TextureWithDepth)
     {
         w_D3D12TextureData_t *texture_data = ((w_VRTextureWithPoseAndDepth_t*)texture)->depth.handle;
@@ -393,7 +440,7 @@ static const w_Texture_t *load_compositor_texture_d3d12( uint32_t eye, const w_T
                 state->depth_subresources = state->subresources;
                 state->depth_subresources.levelCount = image_info.mipLevels;
                 state->depth_subresources.layerCount = image_info.arrayLayers;
-                transition_image_layout((VkImage)state->vkdata_depth.m_nImage, &state->depth_subresources, state->depth_image_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                transition_image_layout( &compositor_data, (VkImage)state->vkdata_depth.m_nImage, &state->depth_subresources, state->depth_image_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             }
             else ERR( "Invalid D3D12 depth texture %p.\n", texture_data );
         }
@@ -415,7 +462,7 @@ static const w_Texture_t *load_compositor_texture_d3d12( uint32_t eye, const w_T
                 state->motion_subresources = state->subresources;
                 state->motion_subresources.levelCount = image_info.mipLevels;
                 state->motion_subresources.layerCount = image_info.arrayLayers;
-                transition_image_layout((VkImage)state->vkdata_motion.m_nImage, &state->motion_subresources, state->motion_image_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                transition_image_layout( &compositor_data, (VkImage)state->vkdata_motion.m_nImage, &state->motion_subresources, state->motion_image_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             }
             else ERR( "Invalid D3D12 motion texture %p.\n", texture_data );
         }
@@ -428,10 +475,10 @@ static void free_compositor_texture_d3d12( struct submit_state *state )
 {
     if (!state->d3d12_device) return;
 
-    transition_image_layout((VkImage)state->vkdata.m_nImage, &state->subresources, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, state->image_layout);
-    if (state->vkdata_depth.m_nImage) transition_image_layout((VkImage)state->vkdata_depth.m_nImage, &state->depth_subresources,
+    transition_image_layout( &compositor_data, (VkImage)state->vkdata.m_nImage, &state->subresources, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, state->image_layout);
+    if (state->vkdata_depth.m_nImage) transition_image_layout( &compositor_data, (VkImage)state->vkdata_depth.m_nImage, &state->depth_subresources,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, state->depth_image_layout);
-    if (state->vkdata_motion.m_nImage) transition_image_layout((VkImage)state->vkdata_motion.m_nImage, &state->motion_subresources,
+    if (state->vkdata_motion.m_nImage) transition_image_layout( &compositor_data, (VkImage)state->vkdata_motion.m_nImage, &state->motion_subresources,
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, state->motion_image_layout);
     state->d3d12_device->lpVtbl->UnlockCommandQueue( state->d3d12_device, state->d3d12_queue );
 }
@@ -592,7 +639,13 @@ static const w_Texture_t *set_skybox_override_d3d12_init( const w_Texture_t *tex
                                                                d3d12_queue, &image_layout, &image_info );
         state->d3d12_device = d3d12_device;
         state->d3d12_queue = d3d12_queue;
-        compositor_data_set_d3d12_device( d3d12_device, d3d12_device2, d3d12_queue, &state->vkdata[i] );
+        if (state->textures[i].eType != TextureType_Vulkan ||
+            !compositor_data_set_d3d12_device( &compositor_data, d3d12_device, d3d12_device2, d3d12_queue, &state->vkdata[i] ))
+        {
+            IUnknown_Release(d3d12_device);
+            state->d3d12_device = NULL;
+            return textures;
+        }
 
         for (j = 0; j < state->image_count; ++j)
         {
@@ -615,7 +668,7 @@ static const w_Texture_t *set_skybox_override_d3d12_init( const w_Texture_t *tex
     }
     state->d3d12_device->lpVtbl->LockCommandQueue( state->d3d12_device, state->d3d12_queue );
     for (i = 0; i < state->image_count; ++i)
-        transition_image_layout( (VkImage)state->images[i].image, &state->images[i].subresources,
+        transition_image_layout( &compositor_data,  (VkImage)state->images[i].image, &state->images[i].subresources,
                                  state->images[i].layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL );
 
     state->texture_type = TextureType_DirectX12;
@@ -653,7 +706,7 @@ static void set_skybox_override_done( struct set_skybox_override_state *state )
     {
         for (i = 0; i < state->image_count; ++i)
         {
-            transition_image_layout( (VkImage)state->images[i].image, &state->images[i].subresources,
+            transition_image_layout( &compositor_data,  (VkImage)state->images[i].image, &state->images[i].subresources,
                                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, state->images[i].layout);
         }
         state->d3d12_device->lpVtbl->UnlockCommandQueue( state->d3d12_device, state->d3d12_queue );

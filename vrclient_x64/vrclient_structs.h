@@ -119,6 +119,7 @@ typedef struct VkQueue_T VkQueue_T;
 #include "vrclient_structs_generated.h"
 
 #define VROverlayError_InvalidHandle 11
+#define VROverlayError_InvalidTexture 24
 #define VRRenderModelError_None 0
 #define VRRenderModelError_Loading 100
 #define VRRenderModelError_NotSupported 200
