@@ -168,7 +168,7 @@ static void free_compositor_texture_dxvk( struct submit_state *state )
     state->dxvk_surface->lpVtbl->Release( state->dxvk_surface );
 }
 
-BOOL free_compositor_data_d3d12_device( struct compositor_data *data )
+static BOOL wait_transition_fences( struct compositor_data *data )
 {
     unsigned int i;
 
@@ -184,6 +184,15 @@ BOOL free_compositor_data_d3d12_device( struct compositor_data *data )
             return FALSE;
         }
     }
+    return TRUE;
+}
+
+BOOL free_compositor_data_d3d12_device( struct compositor_data *data )
+{
+    unsigned int i;
+
+    if (!data->vk_device) return TRUE;
+    if (!wait_transition_fences(data)) return FALSE;
     for (i = 0; i < ARRAY_SIZE(data->vk_fences); ++i)
         if (data->vk_fences[i]) data->p_vkDestroyFence(data->vk_device, data->vk_fences[i], NULL);
     if (data->vk_command_pool)
@@ -230,6 +239,7 @@ BOOL compositor_data_set_d3d12_device( struct compositor_data *data, ID3D12DXVKI
             assert( data->d3d12_device2 == d3d12_device2 );
             if (data->d3d12_queue != d3d12_queue)
             {
+                if (!wait_transition_fences(data)) return FALSE;
                 IUnknown_Release(data->d3d12_queue);
                 data->d3d12_queue = d3d12_queue;
                 IUnknown_AddRef(d3d12_queue);
@@ -668,7 +678,7 @@ static const w_Texture_t *set_skybox_override_d3d12_init( const w_Texture_t *tex
     }
     state->d3d12_device->lpVtbl->LockCommandQueue( state->d3d12_device, state->d3d12_queue );
     for (i = 0; i < state->image_count; ++i)
-        transition_image_layout( &compositor_data,  (VkImage)state->images[i].image, &state->images[i].subresources,
+        transition_image_layout( &compositor_data, (VkImage)state->images[i].image, &state->images[i].subresources,
                                  state->images[i].layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL );
 
     state->texture_type = TextureType_DirectX12;
@@ -706,7 +716,7 @@ static void set_skybox_override_done( struct set_skybox_override_state *state )
     {
         for (i = 0; i < state->image_count; ++i)
         {
-            transition_image_layout( &compositor_data,  (VkImage)state->images[i].image, &state->images[i].subresources,
+            transition_image_layout( &compositor_data, (VkImage)state->images[i].image, &state->images[i].subresources,
                                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, state->images[i].layout);
         }
         state->d3d12_device->lpVtbl->UnlockCommandQueue( state->d3d12_device, state->d3d12_queue );

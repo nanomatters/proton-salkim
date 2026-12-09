@@ -137,15 +137,18 @@ failed:
     return FALSE;
 }
 
-static void free_unix_overlay_texture_d3d12( struct set_overlay_texture_state *state )
+static BOOL free_unix_overlay_texture_d3d12( struct set_overlay_texture_state *state )
 {
-    if (!state->d3d12_device) return;
+    BOOL ret;
 
-    transition_image_layout(&overlay_data, (VkImage)state->vkdata.m_nImage, &state->subresources,
+    if (!state->d3d12_device) return TRUE;
+
+    ret = transition_image_layout(&overlay_data, (VkImage)state->vkdata.m_nImage, &state->subresources,
                             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, state->image_layout);
     state->d3d12_device->lpVtbl->UnlockCommandQueue( state->d3d12_device, state->d3d12_queue );
     IUnknown_Release(state->d3d12_device);
     LeaveCriticalSection(&overlay_cs);
+    return ret;
 }
 
 static BOOL load_overlay_texture( const w_Texture_t *texture, struct set_overlay_texture_state *state )
@@ -161,10 +164,11 @@ static BOOL load_overlay_texture( const w_Texture_t *texture, struct set_overlay
     return TRUE;
 }
 
-static void free_unix_overlay_texture( uint32_t type, struct set_overlay_texture_state *state )
+static BOOL free_unix_overlay_texture( uint32_t type, struct set_overlay_texture_state *state )
 {
     if (type == TextureType_DirectX) free_unix_overlay_texture_dxvk( state );
-    else if (type == TextureType_DirectX12) free_unix_overlay_texture_d3d12( state );
+    else if (type == TextureType_DirectX12) return free_unix_overlay_texture_d3d12( state );
+    return TRUE;
 }
 
 uint32_t __thiscall winIVROverlay_IVROverlay_001_SetOverlayTexture( struct w_iface *_this,
@@ -223,7 +227,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_006_SetOverlayTexture( struct w_ifa
     params.eTextureType = state.texture.eType;
     params.pTexture = state.texture.handle;
     VRCLIENT_CALL( IVROverlay_IVROverlay_006_SetOverlayTexture, &params );
-    free_unix_overlay_texture( eTextureType, &state );
+    if (!free_unix_overlay_texture( eTextureType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -243,7 +247,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_007_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_007_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -263,7 +267,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_008_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_008_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -283,7 +287,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_010_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_010_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -303,7 +307,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_011_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_011_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -323,7 +327,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_012_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_012_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -343,7 +347,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_013_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_013_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -363,7 +367,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_014_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_014_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -383,7 +387,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_016_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_016_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -403,7 +407,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_017_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_017_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -423,7 +427,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_018_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_018_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -443,7 +447,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_019_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_019_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -463,7 +467,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_020_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_020_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -483,7 +487,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_021_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_021_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -503,7 +507,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_022_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_022_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -523,7 +527,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_024_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_024_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -543,7 +547,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_025_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_025_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -563,7 +567,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_026_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_026_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -583,7 +587,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_027_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_027_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -603,7 +607,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_028_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_028_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
@@ -623,7 +627,7 @@ uint32_t __thiscall winIVROverlay_IVROverlay_029_SetOverlayTexture( struct w_ifa
 
     if (!load_overlay_texture( pTexture, &state )) return VROverlayError_InvalidTexture;
     VRCLIENT_CALL( IVROverlay_IVROverlay_029_SetOverlayTexture, &params );
-    free_unix_overlay_texture( pTexture->eType, &state );
+    if (!free_unix_overlay_texture( pTexture->eType, &state )) return VROverlayError_InvalidTexture;
 
     return params._ret;
 }
