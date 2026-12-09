@@ -4,21 +4,23 @@
 
 #include "unix_private.h"
 #include <type_traits>
+#include <atomic>
+#include <new>
 
 WINE_DEFAULT_DEBUG_CHANNEL(steamclient);
 
 class wrap_ISteamNetworkingConnectionSignaling : public u_ISteamNetworkingConnectionCustomSignaling
 {
     static constexpr uint64_t uninitialized_value = 0x4545bcaf1d55cd8d;
-    bool last_send_signal_win_ret = true;
+    std::atomic<bool> last_send_signal_win_ret{true};
 
     int8_t SendSignal( /*HSteamNetConnection*/uint32_t hConn, const SteamNetConnectionInfo_t_144 *info, const void *pMsg, int32_t cbMsg ) override
     {
         if (TRACE_ON(steamclient))
             fprintf( stderr, "trace:steamclient:wrap_ISteamNetworkingConnectionSignaling::SendSignal %p, %#x, %p, %p, %d, last ret %d.\n",
-                     this, hConn, info, pMsg, cbMsg, last_send_signal_win_ret );
+                     this, hConn, info, pMsg, cbMsg, (int)last_send_signal_win_ret.load() );
         if (!last_send_signal_win_ret) return 0;
-        queue_connection_send_signal( win_class, hConn, (const SteamNetConnectionInfo_t_153a *)info, cbMsg, pMsg,
+        queue_connection_send_signal( 0, hConn, (const SteamNetConnectionInfo_t_153a *)info, cbMsg, pMsg,
                                       before_delivery, send_signal_set_result, (ULONG_PTR)this );
         return 1;
     }
@@ -27,7 +29,7 @@ class wrap_ISteamNetworkingConnectionSignaling : public u_ISteamNetworkingConnec
     {
         if (TRACE_ON(steamclient))
             fprintf( stderr, "trace:steamclient:wrap_ISteamNetworkingConnectionSignaling::Release %p.\n", this );
-        queue_connection_release( win_class, before_delivery, release_set_result, (ULONG_PTR)this );
+        queue_connection_release( 0, before_delivery, release_set_result, (ULONG_PTR)this );
     }
 
     /* This is called right before Win side gets the callback data, fix up win class value */
@@ -41,7 +43,7 @@ class wrap_ISteamNetworkingConnectionSignaling : public u_ISteamNetworkingConnec
             FIXME( "NULL win_class.\n" );
             if (cb->type == CALL_IFACE_VTABLE_1_CONNECTION_RELEASE)
                 delete c;
-            return true;
+            return false;
         }
         if (c->win_class == uninitialized_value)
         {

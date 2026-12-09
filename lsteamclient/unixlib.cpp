@@ -32,6 +32,7 @@ struct callback_entry
 
 static struct list callbacks = LIST_INIT( callbacks );
 static pthread_mutex_t callbacks_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool callback_result_pending;
 
 static const struct callback_def *find_first_callback_def_by_id( int id, bool wow64 );
 
@@ -431,33 +432,43 @@ static NTSTATUS steamclient_next_callback( Params *params, bool wow64 )
     struct list *ptr;
 
     pthread_mutex_lock( &callbacks_lock );
+    params->_ret = false;
     while ((ptr = list_head( &callbacks )))
     {
         struct callback_entry *entry = LIST_ENTRY( ptr, struct callback_entry, entry );
 
-        if (entry->before_delivery)
+        /* A signalling callback can re-enter Steam. Leave other signalling
+         * callbacks queued until its result arrives, without blocking unrelated callbacks. */
+        while (callback_result_pending && entry->callback.type >= CALL_CREATE_CONNECTION_SIGNALING)
         {
-            if (!entry->before_delivery( &entry->callback, entry->context ))
-            {
-                list_remove( &entry->entry );
-                free( entry );
-                continue;
-            }
+            if (!(ptr = list_next( &callbacks, ptr ))) break;
+            entry = LIST_ENTRY( ptr, struct callback_entry, entry );
+        }
+        if (!ptr) break;
+
+        params->size = entry->callback.size;
+        if (params->size > capacity)
+        {
+            params->_ret = true;
+            break;
+        }
+
+        if (entry->before_delivery && !entry->before_delivery( &entry->callback, entry->context ))
+        {
+            list_remove( &entry->entry );
+            free( entry );
+            continue;
         }
         params->set_result_context = entry->context;
         params->set_result_function = (ULONG_PTR)entry->set_result;
-        params->size = entry->callback.size;
-        if (params->size <= capacity)
-        {
-            memcpy( params->callback, &entry->callback, params->size );
-            list_remove( &entry->entry );
-            free( entry );
-        }
+        if (entry->set_result) callback_result_pending = true;
+        memcpy( params->callback, &entry->callback, params->size );
+        list_remove( &entry->entry );
+        free( entry );
+        params->_ret = true;
         break;
     }
     pthread_mutex_unlock( &callbacks_lock );
-
-    params->_ret = !!ptr;
     return 0;
 }
 
@@ -466,7 +477,10 @@ static NTSTATUS steamclient_set_callback_result( Params *params, bool wow64 )
 {
     callback_set_result_func_t func = (callback_set_result_func_t)(ULONG_PTR)params->function;
 
+    pthread_mutex_lock( &callbacks_lock );
     func( params->result, params->context );
+    callback_result_pending = false;
+    pthread_mutex_unlock( &callbacks_lock );
     return 0;
 }
 

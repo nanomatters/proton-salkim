@@ -428,12 +428,21 @@ void *CDECL CreateInterface(const char *name, int *return_code)
 void execute_pending_callbacks(void)
 {
     struct steamclient_next_callback_params params = {0};
+    uint32_t capacity = 0;
 
-    while (!STEAMCLIENT_CALL( steamclient_next_callback, &params ) && params._ret)
+    for (;;)
     {
-        if (!params.callback || params.size > params.callback->size)
-            params.callback = realloc( params.callback, params.size );
-        else switch (params.callback->type)
+        params.size = capacity;
+        if (STEAMCLIENT_CALL( steamclient_next_callback, &params ) || !params._ret) break;
+        if (params.size > capacity)
+        {
+            struct callback *callback = realloc( params.callback, params.size );
+            if (!callback) break;
+            params.callback = callback;
+            capacity = params.size;
+            continue;
+        }
+        switch (params.callback->type)
         {
         case SOCKETS_DEBUG_OUTPUT:
             TRACE( "SOCKETS_DEBUG_OUTPUT func %p, type %u, msg %s.\n", params.callback->sockets_debug_output.pfnFunc,
@@ -544,8 +553,8 @@ void execute_pending_callbacks(void)
                 .function = params.set_result_function, .context = params.set_result_context,
             };
             TRACE( "CALL_IFACE_VTABLE_1_CONNECTION_RELEASE.\n" );
-            CALL_VTBL_FUNC( (ULONG_PTR)params.callback->connection_send_signal.win_class, 4,
-                    void, (void *), ((void *)(ULONG_PTR)params.callback->connection_send_signal.win_class) );
+            CALL_VTBL_FUNC( (ULONG_PTR)params.callback->connection_release.win_class, 4,
+                    void, (void *), ((void *)(ULONG_PTR)params.callback->connection_release.win_class) );
             set_result_params.result = 0;
             STEAMCLIENT_CALL( steamclient_set_callback_result, &set_result_params );
             break;
@@ -568,12 +577,12 @@ void execute_pending_callbacks(void)
         }
 
         case CALL_IFACE_VTABLE_1_SEND_REJECTION_SIGNAL:
-            TRACE( "CALL_IFACE_VTABLE_1_SEND_REJECTION_SIGNAL, win_class %#I64x.\n", params.callback->connection_send_signal.win_class );
+            TRACE( "CALL_IFACE_VTABLE_1_SEND_REJECTION_SIGNAL, win_class %#I64x.\n", params.callback->send_rejection_signal.win_class );
             CALL_VTBL_FUNC( (ULONG_PTR)params.callback->send_rejection_signal.win_class, 4,
                     void, (void *, const SteamNetworkingIdentity *, const void *, uint32_t),
                     ((void *)(ULONG_PTR)params.callback->send_rejection_signal.win_class,
                     &params.callback->send_rejection_signal.identityPeer,
-                    params.callback->send_rejection_signal.msg, params.callback->connection_send_signal.cbMsg) );
+                    params.callback->send_rejection_signal.msg, params.callback->send_rejection_signal.cbMsg) );
             break;
         }
     }
