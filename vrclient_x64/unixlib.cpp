@@ -1,4 +1,8 @@
 #include <string>
+#include <vector>
+#include <sstream>
+#include <algorithm>
+#include <new>
 #include <unordered_map>
 
 #include "unix_private.h"
@@ -80,94 +84,151 @@ static void set_reg_ascii_dword( HKEY hkey, const char *name, DWORD value )
     set_reg_value( hkey, nameW, REG_DWORD, &value, sizeof(value) );
 }
 
-static void set_reg_ascii_str( HKEY hkey, const char *name, const char *value )
+static BOOL set_reg_ascii_str( HKEY hkey, const char *name, const char *value )
 {
     size_t len = strlen( value ) + 1;
     WCHAR nameW[64], *valueW;
+    BOOL ret;
 
-    if (!(valueW = (WCHAR *)malloc( len * sizeof(*valueW) ))) return;
+    if (!(valueW = (WCHAR *)malloc( len * sizeof(*valueW) ))) return FALSE;
     asciiz_to_unicode( valueW, value );
     asciiz_to_unicode( nameW, name );
-    set_reg_value( hkey, nameW, REG_SZ, valueW, len * sizeof(*valueW) );
+    ret = set_reg_value( hkey, nameW, REG_SZ, valueW, len * sizeof(*valueW) );
     free( valueW );
+    return ret;
 }
 
-static int parse_extensions( const char *extensions, char ***list )
+template<typename Query>
+static bool query_runtime_extensions( Query query, std::string &extensions )
 {
-    uint32_t count = 0, o = 0;
-    char *ptr, *str, **entry;
-
-    *list = NULL;
-    if (!(ptr = str = strdup( extensions ))) return 0;
-    for (ptr = str; *ptr;) if (*ptr++ == ' ') count++;
-    if (ptr != str) count++;
-
-    *list = entry = (char **)malloc( (count + 1) * sizeof(*list) );
-    for (*entry++ = ptr = str; *ptr;) if (*ptr++ == ' ') { ptr[-1] = 0; *entry++ = ptr; }
-    *entry = NULL;
-
-    return count;
-}
-
-static void filter_extensions( char **exts, unsigned int *ext_count, VkExtensionProperties *supported_exts,
-                               uint32_t supported_ext_count )
-{
-    unsigned int i, j;
-
-    for (i = 0; i < *ext_count; ++i)
+    extensions.clear();
+    for (unsigned int type = 0; type < 2; ++type)
     {
-        for (j = 0; j < supported_ext_count; ++j)
+        std::vector<char> buffer( 4096 );
+        bool complete = false;
+        for (unsigned int retry = 0; retry < 4; ++retry)
         {
-            if (!strcasecmp(supported_exts[j].extensionName, exts[i])) break;
+            uint32_t length = 0;
+            bool success = query( type, buffer.size(), buffer.data(), &length );
+            if (length > buffer.size())
+            {
+                if (length > 1024 * 1024) break;
+                buffer.resize( length );
+                continue;
+            }
+            if (!success) break;
+            const char *end = (const char *)memchr( buffer.data(), 0, buffer.size() );
+            if (!end) break;
+            if (end != buffer.data())
+            {
+                if (!extensions.empty()) extensions += ' ';
+                extensions.append( buffer.data(), end - buffer.data() );
+            }
+            complete = true;
+            break;
         }
-        if (j < supported_ext_count) continue;
-
-        WARN( "Extension %s is not supported, skipping.\n", debugstr_a(exts[i]) );
-        --*ext_count;
-        memmove( &exts[i], &exts[i + 1], (*ext_count - i) * sizeof(exts[i]) );
-        --i;
+        if (!complete && !type) return false;
     }
+    return true;
 }
 
-static void map_extensions( char **buffer, char **exts, unsigned int ext_count, bool map = true )
+template<typename Query>
+static bool query_compositor_extensions( Query query, std::string &extensions )
 {
-    static struct
+    uint32_t length = query( nullptr, 0 );
+    extensions.clear();
+    if (!length) return true;
+    if (length > 1024 * 1024) return false;
+
+    std::vector<char> buffer( length );
+    for (unsigned int retry = 0; retry < 4; ++retry)
+    {
+        length = query( buffer.data(), buffer.size() );
+        if (length > buffer.size())
+        {
+            if (length > 1024 * 1024) return false;
+            buffer.resize( length );
+            continue;
+        }
+        const char *end = (const char *)memchr( buffer.data(), 0, buffer.size() );
+        if (!end) return false;
+        extensions.assign( buffer.data(), end - buffer.data() );
+        return true;
+    }
+    return false;
+}
+
+template<typename Query>
+static bool query_supported_extensions( Query query, std::vector<VkExtensionProperties> &supported )
+{
+    for (unsigned int retry = 0; retry < 4; ++retry)
+    {
+        uint32_t count = 0;
+        if (query( &count, nullptr ) != VK_SUCCESS) return false;
+        supported.resize( count );
+        if (!count) return true;
+        VkResult res = query( &count, supported.data() );
+        if (res == VK_SUCCESS)
+        {
+            supported.resize( count );
+            return true;
+        }
+        if (res != VK_INCOMPLETE) return false;
+    }
+    return false;
+}
+
+static std::vector<std::string> filter_extensions( const std::string &extensions,
+                                                   const std::vector<VkExtensionProperties> &supported )
+{
+    std::istringstream stream( extensions );
+    std::vector<std::string> list;
+    std::string extension;
+
+    while (stream >> extension)
+    {
+        auto it = std::find_if( supported.begin(), supported.end(), [&](const VkExtensionProperties &prop)
+        {
+            return extension == prop.extensionName;
+        } );
+        if (it == supported.end())
+            WARN( "Extension %s is not supported, skipping.\n", debugstr_a(extension.c_str()) );
+        else if (std::find( list.begin(), list.end(), extension ) == list.end())
+            list.push_back( extension );
+    }
+    return list;
+}
+
+static std::string map_extensions( const std::vector<std::string> &exts, bool map = true )
+{
+    static const struct
     {
         const char *unix_ext;
         const char *win32_ext;
-    }
-    map_extensions[] =
+    } mappings[] =
     {
         { "VK_KHR_external_memory_fd", "VK_KHR_external_memory_win32" },
         { "VK_KHR_external_semaphore_fd", "VK_KHR_external_semaphore_win32" },
         { "VK_KHR_external_fence_fd", "VK_KHR_external_fence_win32" },
     };
-    int i, j, len;
-    char *p;
-    const char *mapped_ext;
+    std::string result;
 
-    len = strlen( *buffer );
-    free( *buffer );
-    p = *buffer = (char *)calloc( 1, len + 1 + ARRAY_SIZE(map_extensions) * 10 );
-    for (i = 0; i < ext_count; ++i)
+    for (const auto &extension : exts)
     {
-        TRACE("%s\n", exts[i]);
-        mapped_ext = exts[i];
+        const char *name = extension.c_str();
         if (map)
         {
-            for (j = 0; j < ARRAY_SIZE(map_extensions); ++j)
-            {
-                if (!strcasecmp( exts[i], map_extensions[j].unix_ext ))
+            for (const auto &mapping : mappings)
+                if (extension == mapping.unix_ext)
                 {
-                    mapped_ext = map_extensions[j].win32_ext;
+                    name = mapping.win32_ext;
                     break;
                 }
-            }
         }
-        if (i) *p++ = ' ';
-        strcpy( p, mapped_ext );
-        p += strlen( p );
+        if (!result.empty()) result += ' ';
+        result += name;
     }
+    return result;
 }
 
 static int vk_device_rank( VkPhysicalDeviceType type )
@@ -198,225 +259,129 @@ static NTSTATUS vrclient_init_registry( Params *params, bool wow64 )
         .pApplicationInfo = &app_info,
     };
 
-    static const unsigned int ext_bufsize = 4096;
     u_IVRRuntimeInformation_IVRRuntimeInformation_001 *runtime_info = nullptr;
-    uint32_t error, device_count;
     u_IVRClientCore_IVRClientCore_003 *client_core = nullptr;
     u_IVRCompositor_IVRCompositor_028 *compositor = nullptr;
-    VkPhysicalDevice *phys_devices = NULL;
-    VkPhysicalDeviceProperties prop = {};
-    char *buffer = NULL, *new_buffer, *p;
-    VkInstance vk_instance = NULL;
-    BOOL vr_initialized = FALSE;
-    HMODULE hvulkan = NULL;
-    DWORD vr_status = ~0u;
-    unsigned int length;
-    HMODULE hwineopenxr;
-    void *lib_vrclient;
-    void *unix_handle;
-    UINT hmd_present;
+    VkInstance vk_instance = VK_NULL_HANDLE;
+    bool vr_initialized = false;
+    uint32_t error;
     int return_code;
-    unsigned int i;
-    VkResult res;
-    uint32_t supported_ext_count, ext_count;
-    VkExtensionProperties *supported_exts;
-    char **list, *list_ptr;
-    int best_device_rank;
 
     TRACE( "Starting VR info initialization.\n" );
-
+    params->_ret = false;
     if (!load_vulkan()) return 0;
 
-    if (!(client_core = (u_IVRClientCore_IVRClientCore_003 *)p_VRClientCoreFactory( "IVRClientCore_003", &return_code )))
+    auto initialize = [&]() -> bool
     {
-        ERR( "Could not get IVRClientCore, error %d.\n", return_code );
-        goto failed;
-    }
+        std::vector<VkExtensionProperties> supported;
+        std::vector<VkPhysicalDevice> devices;
+        std::vector<const char *> instance_names;
+        std::string extensions, best_name, best_extensions;
+        uint32_t device_count;
+        int best_device_rank = 0;
+        VkResult res;
 
-    /* Without overriding the app_key vrclient waits 2 seconds for a valid appkey before returning. */
-    if ((error = client_core->Init( VRApplication_Background, NULL )))
-    {
-        if (error == VRInitError_Init_NoServerForBackgroundApp) TRACE( "VR server is not available.\n" );
-        else ERR( "VR init failed, error %u.\n", error );
-        if ((runtime_info = (u_IVRRuntimeInformation_IVRRuntimeInformation_001 *)client_core->GetGenericInterface( "IVRRuntimeInformation_001", &error )))
-            TRACE( "Got IVRRuntimeInformation.\n" );
-        else
-            goto failed;
-    }
-
-    hmd_present = !!client_core->BIsHmdPresent();
-    TRACE( "hmd_present %#x.\n", hmd_present );
-    set_reg_ascii_dword( params->vr_key, "is_hmd_present", hmd_present );
-
-    if (!runtime_info && !(compositor = (u_IVRCompositor_IVRCompositor_028 *)client_core->GetGenericInterface( "IVRCompositor_028", &error )))
-    {
-        ERR( "Could not get compositor, error %u.\n", error );
-        goto failed;
-    }
-
-    if (compositor)
-    {
-        length = compositor->GetVulkanInstanceExtensionsRequired( nullptr, 0 );
-        if (!(buffer = (char *)malloc( length ))) goto failed;
-        *buffer = 0;
-        compositor->GetVulkanInstanceExtensionsRequired( buffer, length );
-    }
-    else
-    {
-        length = ext_bufsize;
-        buffer = (char *)malloc( length );
-        *buffer = 0;
-        if (runtime_info->GetRequestedVulkanInstanceExtensions( 0, length, buffer, &length ))
+        if (!(client_core = (u_IVRClientCore_IVRClientCore_003 *)p_VRClientCoreFactory( "IVRClientCore_003", &return_code )))
         {
-            TRACE( "GetRequestedVulkanInstanceExtensions(0) buffer %s, length %u.\n", debugstr_a(buffer), length );
-            if (length < ext_bufsize - 1 && runtime_info->GetRequestedVulkanInstanceExtensions( 1, 0, NULL, &length ) && length > 1)
-            {
-                strcat( buffer, " " );
-                length = strlen( buffer );
-                runtime_info->GetRequestedVulkanInstanceExtensions( 1, ext_bufsize - length - 1, buffer + length, &length );
-                TRACE( "GetRequestedVulkanInstanceExtensions(1) buffer %s, length %u.\n", debugstr_a(buffer), length );
-            }
-        }
-        else
-        {
-            ERR( "GetRequestedVulkanInstanceExtensions(0) failed.\n" );
-            free( buffer );
-            goto failed;
-        }
-    }
-
-    supported_ext_count = 0;
-    if (p_vkEnumerateInstanceExtensionProperties( NULL, &supported_ext_count, NULL)) goto failed;
-    supported_exts = (VkExtensionProperties *)malloc( supported_ext_count * sizeof(*supported_exts) );
-    if (p_vkEnumerateInstanceExtensionProperties( NULL, &supported_ext_count, supported_exts)) goto failed;
-
-    list_ptr = NULL;
-    ext_count = parse_extensions( buffer, &list );
-    if (list) list_ptr = list[0];
-    filter_extensions( list, &ext_count, supported_exts, supported_ext_count );
-
-    inst_info.enabledExtensionCount = ext_count;
-    inst_info.ppEnabledExtensionNames = list;
-    res = p_vkCreateInstance( &inst_info, NULL, &vk_instance );
-
-    map_extensions( &buffer, list, ext_count, false );
-    set_reg_ascii_str( params->vr_key, "unmapped_openvr_vulkan_instance_extensions", buffer );
-    map_extensions( &buffer, list, ext_count );
-
-    TRACE( "Instance extensions %s.\n", buffer );
-    set_reg_ascii_str( params->vr_key, "openvr_vulkan_instance_extensions", buffer );
-
-    free( list_ptr );
-    free( list );
-    free( supported_exts );
-    free( buffer );
-
-    if (res != VK_SUCCESS)
-    {
-        ERR( "Could not create VK instance, res %d.\n", res );
-        goto failed;
-    }
-
-    if ((res = p_vkEnumeratePhysicalDevices( vk_instance, &device_count, NULL )) != VK_SUCCESS)
-    {
-        ERR( "Could not enumerate physical devices, res %d.\n", res );
-        goto failed;
-    }
-    if (!(phys_devices = (VkPhysicalDevice *)malloc( device_count * sizeof(*phys_devices) ))) goto failed;
-    if ((res = p_vkEnumeratePhysicalDevices( vk_instance, &device_count, phys_devices )) != VK_SUCCESS)
-    {
-        ERR( "Could not enumerate physical devices, res %d.\n", res );
-        goto failed;
-    }
-
-    best_device_rank = 0;
-    for (i = 0; i < device_count; ++i)
-    {
-        char name[256], *buffer;
-        int device_rank;
-
-        p_vkGetPhysicalDeviceProperties( phys_devices[i], &prop );
-        if (prop.apiVersion < VK_MAKE_VERSION( 1, 1, 0 ))
-        {
-            TRACE( "Skipping Vulkan 1.0 adapter %s.\n", prop.deviceName );
-            continue;
+            ERR( "Could not get IVRClientCore, error %d.\n", return_code );
+            return false;
         }
 
-        supported_ext_count = 0;
-        if (p_vkEnumerateDeviceExtensionProperties( phys_devices[i], NULL, &supported_ext_count, NULL)) goto failed;
-        supported_exts = (VkExtensionProperties *)malloc( supported_ext_count * sizeof(*supported_exts) );
-        if (p_vkEnumerateDeviceExtensionProperties( phys_devices[i], NULL, &supported_ext_count, supported_exts)) goto failed;
+        if ((error = client_core->Init( VRApplication_Background, NULL )))
+        {
+            if (error == VRInitError_Init_NoServerForBackgroundApp) TRACE( "VR server is not available.\n" );
+            else ERR( "VR init failed, error %u.\n", error );
+            runtime_info = (u_IVRRuntimeInformation_IVRRuntimeInformation_001 *)client_core->GetGenericInterface( "IVRRuntimeInformation_001", &error );
+            if (!runtime_info) return false;
+        }
+        else vr_initialized = true;
+
+        set_reg_ascii_dword( params->vr_key, "is_hmd_present", !!client_core->BIsHmdPresent() );
+        if (!runtime_info && !(compositor = (u_IVRCompositor_IVRCompositor_028 *)client_core->GetGenericInterface( "IVRCompositor_028", &error )))
+        {
+            ERR( "Could not get compositor, error %u.\n", error );
+            return false;
+        }
 
         if (compositor)
         {
-            length = compositor->GetVulkanDeviceExtensionsRequired( phys_devices[i], nullptr, 0 );
-            if (!(buffer = (char *)malloc( length ))) goto failed;
-            *buffer = 0;
-            compositor->GetVulkanDeviceExtensionsRequired( phys_devices[i], buffer, length );
+            if (!query_compositor_extensions( [&](char *buffer, uint32_t size)
+                { return compositor->GetVulkanInstanceExtensionsRequired( buffer, size ); }, extensions )) return false;
         }
-        else
-        {
-            length = ext_bufsize;
-            buffer = (char *)malloc( length );
+        else if (!query_runtime_extensions( [&](uint32_t type, uint32_t size, char *buffer, uint32_t *length)
+            { return runtime_info->GetRequestedVulkanInstanceExtensions( type, size, buffer, length ); }, extensions ))
+            return false;
 
-            *buffer = 0;
-            if (runtime_info->GetRequestedVulkanDeviceExtensions( 0, length, buffer, &length ))
+        if (!query_supported_extensions( [&](uint32_t *count, VkExtensionProperties *props)
+            { return p_vkEnumerateInstanceExtensionProperties( NULL, count, props ); }, supported )) return false;
+
+        const auto instance_extensions = filter_extensions( extensions, supported );
+        for (const auto &extension : instance_extensions) instance_names.push_back( extension.c_str() );
+        inst_info.enabledExtensionCount = instance_names.size();
+        inst_info.ppEnabledExtensionNames = instance_names.data();
+        if ((res = p_vkCreateInstance( &inst_info, NULL, &vk_instance )) != VK_SUCCESS)
+        {
+            ERR( "Could not create VK instance, res %d.\n", res );
+            return false;
+        }
+
+        if (!set_reg_ascii_str( params->vr_key, "unmapped_openvr_vulkan_instance_extensions",
+                               map_extensions( instance_extensions, false ).c_str() ) ||
+            !set_reg_ascii_str( params->vr_key, "openvr_vulkan_instance_extensions",
+                               map_extensions( instance_extensions ).c_str() )) return false;
+
+        if (p_vkEnumeratePhysicalDevices( vk_instance, &device_count, NULL ) != VK_SUCCESS) return false;
+        devices.resize( device_count );
+        if (device_count && p_vkEnumeratePhysicalDevices( vk_instance, &device_count, devices.data() ) != VK_SUCCESS) return false;
+        devices.resize( device_count );
+
+        for (VkPhysicalDevice device : devices)
+        {
+            VkPhysicalDeviceProperties prop;
+            char name[64];
+            int rank;
+
+            p_vkGetPhysicalDeviceProperties( device, &prop );
+            if (prop.apiVersion < VK_MAKE_VERSION( 1, 1, 0 )) continue;
+
+            if (!query_supported_extensions( [&](uint32_t *count, VkExtensionProperties *props)
+                { return p_vkEnumerateDeviceExtensionProperties( device, NULL, count, props ); }, supported )) return false;
+
+            if (compositor)
             {
-                TRACE( "GetRequestedVulkanDeviceExtensions(0) buffer %s, length %u.\n", debugstr_a(buffer), length );
-                if (length < ext_bufsize - 1 && runtime_info->GetRequestedVulkanDeviceExtensions( 1, 0, NULL, &length ) && length > 1)
-                {
-                    strcat( buffer, " " );
-                    length = strlen( buffer );
-                    runtime_info->GetRequestedVulkanDeviceExtensions( 1, ext_bufsize - length - 1, buffer + length, &length );
-                    TRACE( "GetRequestedVulkanDeviceExtensions(1) buffer %s, length %u.\n", debugstr_a(buffer), length );
-                }
+                if (!query_compositor_extensions( [&](char *buffer, uint32_t size)
+                    { return compositor->GetVulkanDeviceExtensionsRequired( device, buffer, size ); }, extensions )) continue;
             }
-            else
-            {
-                ERR( "GetRequestedVulkanDeviceExtensions(0) failed.\n" );
-                free( buffer );
+            else if (!query_runtime_extensions( [&](uint32_t type, uint32_t size, char *buffer, uint32_t *length)
+                { return runtime_info->GetRequestedVulkanDeviceExtensions( type, size, buffer, length ); }, extensions ))
                 continue;
+
+            const auto device_extensions = filter_extensions( extensions, supported );
+            if (!compositor && (rank = vk_device_rank( prop.deviceType )) > best_device_rank)
+            {
+                snprintf( name, sizeof(name), "unmapped_PCIID:%04x:%04x", prop.vendorID, (uint16_t)prop.deviceID );
+                best_name = name;
+                best_extensions = map_extensions( device_extensions, false );
+                best_device_rank = rank;
             }
+
+            snprintf( name, sizeof(name), "PCIID:%04x:%04x", prop.vendorID, (uint16_t)prop.deviceID );
+            if (!set_reg_ascii_str( params->vr_key, name, map_extensions( device_extensions ).c_str() )) return false;
         }
-        list_ptr = NULL;
-        ext_count = parse_extensions( buffer, &list );
-        if (list) list_ptr = list[0];
-        filter_extensions( list, &ext_count, supported_exts, supported_ext_count );
-        if (!compositor && (device_rank = vk_device_rank( prop.deviceType )) > best_device_rank)
+
+        if (!best_name.empty())
         {
-            /* if compositor is not running and we are getting extensions through runtime_info, set the values for
-             * wineopenxr. */
-            sprintf( name, "unmapped_PCIID:%04x:%04x", prop.vendorID, (uint16_t)prop.deviceID );
-            set_reg_ascii_str( params->vr_key, "best_guess_vr_device", name );
-            map_extensions( &buffer, list, ext_count, false );
-            set_reg_ascii_str( params->vr_key, name, buffer );
-            best_device_rank = device_rank;
+            if (!set_reg_ascii_str( params->vr_key, best_name.c_str(), best_extensions.c_str() ) ||
+                !set_reg_ascii_str( params->vr_key, "best_guess_vr_device", best_name.c_str() )) return false;
         }
-        map_extensions( &buffer, list, ext_count );
+        return true;
+    };
 
-        sprintf( name, "PCIID:%04x:%04x", prop.vendorID, (uint16_t)prop.deviceID );
-        TRACE( "%s: %s.\n", name, buffer );
-        set_reg_ascii_str( params->vr_key, name, buffer );
+    try { params->_ret = initialize(); }
+    catch (const std::bad_alloc &) { ERR( "Unable to allocate VR extension information.\n" ); }
 
-        free( list_ptr );
-        free( list );
-        free( supported_exts );
-        free( buffer );
-    }
-
-    free( phys_devices );
-    p_vkDestroyInstance( vk_instance, NULL );
-
-    client_core->Cleanup();
-    params->_ret = true;
-    dlclose( vulkan );
-    vulkan = NULL;
-    return 0;
-
-failed:
-    free( phys_devices );
     if (vk_instance) p_vkDestroyInstance( vk_instance, NULL );
-    if (client_core) client_core->Cleanup();
+    if (vr_initialized || runtime_info) client_core->Cleanup();
     dlclose( vulkan );
     vulkan = NULL;
     return 0;
