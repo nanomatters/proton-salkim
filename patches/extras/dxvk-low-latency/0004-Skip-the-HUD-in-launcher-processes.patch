@@ -3,38 +3,55 @@ Subject: [PATCH] hud: Apply the shared HUD process filter
 Use the process check shared with regular DXVK in both HUD factories.
 
 diff --git a/src/dxgi/dxgi_hud.cpp b/src/dxgi/dxgi_hud.cpp
-index 17313aa..94fd88b 100644
+index b2cd6acbf..166e6368e 100644
 --- a/src/dxgi/dxgi_hud.cpp
 +++ b/src/dxgi/dxgi_hud.cpp
-@@ -9,2 +9,3 @@
+@@ -8,6 +8,7 @@
+ 
+ #include "../dxvk/hud/dxvk_hud_font.h"
  #include "../dxvk/hud/dxvk_hud_info.h"
 +#include "../dxvk/hud/dxvk_hud_process.h"
-
-@@ -18,2 +19,5 @@ namespace dxvk {
+ 
+ namespace dxvk {
+ 
+@@ -38,6 +39,9 @@ namespace dxvk {
+           IDXGIVkSwapChain*       presenter,
+     const std::string&            fallbackConfig,
            int32_t                 fpsLowsWindow) {
 +    if (hud::isProcessExcluded())
 +      return nullptr;
 +
      std::string configString = env::getEnvVar("DXVK_HUD");
+ 
+     if (configString.empty())
 diff --git a/src/dxvk/hud/dxvk_hud.cpp b/src/dxvk/hud/dxvk_hud.cpp
-index a93fedf..aa7c3f5 100644
+index ad4375175..a9234ede0 100644
 --- a/src/dxvk/hud/dxvk_hud.cpp
 +++ b/src/dxvk/hud/dxvk_hud.cpp
-@@ -2,2 +2,3 @@
+@@ -1,5 +1,6 @@
+ #include "dxvk_hud.h"
  #include "dxvk_hud_info.h"
 +#include "dxvk_hud_process.h"
  #include "../dxvk_presenter.h"
-@@ -111,2 +112,5 @@ namespace dxvk::hud {
+ 
+ namespace dxvk::hud {
+@@ -120,6 +121,9 @@ namespace dxvk::hud {
+     const Rc<DxvkDevice>&     device,
+           ID3DLowLatencyDevice* lowLatencyDevice,
      const Rc<Presenter>&      presenter) {
 +    if (isProcessExcluded())
 +      return nullptr;
 +
      return new Hud(device, lowLatencyDevice, presenter);
+   }
+   
 diff --git a/src/util/util_env.cpp b/src/util/util_env.cpp
-index b6a2599..c9cb26f 100644
+index 91dd23077..755ef6462 100644
 --- a/src/util/util_env.cpp
 +++ b/src/util/util_env.cpp
-@@ -93,11 +93,11 @@ namespace dxvk::env {
+@@ -94,15 +94,15 @@ namespace dxvk::env {
+ 
+   std::string getExePath() {
  #if defined(_WIN32)
 -    std::vector<WCHAR> exePath;
 -    exePath.resize(MAX_PATH + 1);
@@ -55,3 +72,5 @@ index b6a2599..c9cb26f 100644
 +      exePath.resize(2 * exePath.size());
 +    }
  #elif defined(__linux__)
+     std::array<char, PATH_MAX> exePath = {};
+ 

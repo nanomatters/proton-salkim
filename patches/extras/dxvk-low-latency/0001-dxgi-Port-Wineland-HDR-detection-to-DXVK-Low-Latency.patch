@@ -1,35 +1,13 @@
-From ab8e0cfaf6780095f6f8b855a27041d81148d7db Mon Sep 17 00:00:00 2001
 From: Erhan Bilgili <erhan.bilgili@gmail.com>
 Date: Wed, 23 Sep 2026 15:27:44 +0200
 Subject: [PATCH] [dxgi] Port Wineland HDR detection to DXVK Low Latency
 
-Follow live per-monitor Advanced Color state and EDID capabilities. Keep
-explicit HDR overrides and color-space selection, without sharing HDR
-state between outputs or caching it on swapchain creation.
-
-Read HDR metadata across all CTA extensions. Preserve low-latency frame
-pacing and the existing HUD integration.
----
- dxvk.conf                           |  16 ++--
- src/dxgi/dxgi_factory.cpp           |   2 +-
- src/dxgi/dxgi_interfaces.h          |  24 -----
- src/dxgi/dxgi_monitor.cpp           |  66 ++++++++++----
- src/dxgi/dxgi_monitor.h             |  24 +++--
- src/dxgi/dxgi_options.cpp           |  15 ++-
- src/dxgi/dxgi_options.h             |   2 +-
- src/dxgi/dxgi_output.cpp            |  71 ++++++++-------
- src/dxgi/dxgi_swapchain.cpp         |  58 +++++++++---
- src/dxgi/dxgi_swapchain.h           |   4 +-
- src/wsi/win32/wsi_monitor_win32.cpp | 136 +++++++++++++++++++++-------
- src/wsi/win32/wsi_platform_win32.h  |   4 +
- src/wsi/wsi_edid.cpp                |  12 +--
- src/wsi/wsi_monitor.h               |  13 +++
- src/wsi/wsi_platform.cpp            |   8 ++
- src/wsi/wsi_platform.h              |   8 ++
- 16 files changed, 307 insertions(+), 156 deletions(-)
+Follow live per-monitor Advanced Color state and EDID capabilities.
+Keep explicit HDR overrides and color-space selection. Use the upstream
+libdisplay-info helpers for HDR metadata and colorimetry.
 
 diff --git a/dxvk.conf b/dxvk.conf
-index 0b3ebed2..3198a8d1 100644
+index 43efc56b1..1135ee60c 100644
 --- a/dxvk.conf
 +++ b/dxvk.conf
 @@ -5,17 +5,15 @@
@@ -58,7 +36,7 @@ index 0b3ebed2..3198a8d1 100644
  
  # Frame pacing mode managing CPU-GPU synchronization.
 diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
-index d89409ee..f54466cf 100644
+index d89409ee6..f54466cf5 100644
 --- a/src/dxgi/dxgi_factory.cpp
 +++ b/src/dxgi/dxgi_factory.cpp
 @@ -83,7 +83,7 @@ namespace dxvk {
@@ -71,7 +49,7 @@ index d89409ee..f54466cf 100644
      m_monitorFallback (false),
      m_destructionNotifier(this) {
 diff --git a/src/dxgi/dxgi_interfaces.h b/src/dxgi/dxgi_interfaces.h
-index 0eaf992b..20f364ea 100644
+index 0668e5e49..8c4f67f7f 100644
 --- a/src/dxgi/dxgi_interfaces.h
 +++ b/src/dxgi/dxgi_interfaces.h
 @@ -236,30 +236,6 @@ IDXGIVkMonitorInfo : public IUnknown {
@@ -106,7 +84,7 @@ index 0eaf992b..20f364ea 100644
  
  
 diff --git a/src/dxgi/dxgi_monitor.cpp b/src/dxgi/dxgi_monitor.cpp
-index 842fb3fc..0e77b0ed 100644
+index 842fb3fc0..0e77b0ed3 100644
 --- a/src/dxgi/dxgi_monitor.cpp
 +++ b/src/dxgi/dxgi_monitor.cpp
 @@ -2,10 +2,8 @@
@@ -202,7 +180,7 @@ index 842fb3fc..0e77b0ed 100644
 \ No newline at end of file
 +}
 diff --git a/src/dxgi/dxgi_monitor.h b/src/dxgi/dxgi_monitor.h
-index 3a31a23c..bb6aaf1f 100644
+index 3a31a23cb..bb6aaf1f7 100644
 --- a/src/dxgi/dxgi_monitor.h
 +++ b/src/dxgi/dxgi_monitor.h
 @@ -16,7 +16,7 @@ namespace dxvk {
@@ -260,12 +238,12 @@ index 3a31a23c..bb6aaf1f 100644
 \ No newline at end of file
 +}
 diff --git a/src/dxgi/dxgi_options.cpp b/src/dxgi/dxgi_options.cpp
-index d83342e2..bf7abf77 100644
+index f01ab4f3b..031ee7a75 100644
 --- a/src/dxgi/dxgi_options.cpp
 +++ b/src/dxgi/dxgi_options.cpp
-@@ -197,13 +197,20 @@ namespace dxvk {
-       this->hideIntelGpu = true;
-     }
+@@ -235,13 +235,20 @@ namespace dxvk {
+     this->hideAmdGpu = config.getOption<Tristate>("dxgi.hideAmdGpu", Tristate::Auto) == Tristate::True;
+     this->hideIntelGpu = config.getOption<Tristate>("dxgi.hideIntelGpu", Tristate::Auto) == Tristate::True;
  
 -    this->enableHDR = config.getOption<bool>("dxgi.enableHDR", env::getEnvVar("DXVK_HDR") == "1");
 +    std::string enableHdrEnv = env::getEnvVar("DXVK_HDR");
@@ -289,10 +267,10 @@ index d83342e2..bf7abf77 100644
    }
  
 diff --git a/src/dxgi/dxgi_options.h b/src/dxgi/dxgi_options.h
-index c61c574a..273b9359 100644
+index 6e4522058..d34dbb65a 100644
 --- a/src/dxgi/dxgi_options.h
 +++ b/src/dxgi/dxgi_options.h
-@@ -53,7 +53,7 @@ namespace dxvk {
+@@ -55,7 +55,7 @@ namespace dxvk {
      bool hideIntelGpu;
  
      /// Enable HDR
@@ -302,7 +280,7 @@ index c61c574a..273b9359 100644
      /// Enable support for dummy composition swapchains
      bool enableDummyCompositionSwapchain;
 diff --git a/src/dxgi/dxgi_output.cpp b/src/dxgi/dxgi_output.cpp
-index 8814f5cb..a76e65ad 100644
+index 8814f5cb0..a76e65ad8 100644
 --- a/src/dxgi/dxgi_output.cpp
 +++ b/src/dxgi/dxgi_output.cpp
 @@ -232,31 +232,43 @@ namespace dxvk {
@@ -404,10 +382,10 @@ index 8814f5cb..a76e65ad 100644
        const float value = GammaControlPointLocation(i);
        monitorData.GammaCurve.GammaCurve[i] = { value, value, value };
 diff --git a/src/dxgi/dxgi_swapchain.cpp b/src/dxgi/dxgi_swapchain.cpp
-index 71e69f98..a67c545e 100644
+index b7d0f76bf..8c5985bbd 100644
 --- a/src/dxgi/dxgi_swapchain.cpp
 +++ b/src/dxgi/dxgi_swapchain.cpp
-@@ -660,7 +660,16 @@ namespace dxvk {
+@@ -652,7 +652,16 @@ namespace dxvk {
  
      std::lock_guard<dxvk::mutex> lock(m_lockBuffer);
  
@@ -425,7 +403,7 @@ index 71e69f98..a67c545e 100644
        *pColorSpaceSupport = DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT;
      else
        *pColorSpaceSupport = 0;
-@@ -672,7 +681,7 @@ namespace dxvk {
+@@ -664,7 +673,7 @@ namespace dxvk {
    HRESULT STDMETHODCALLTYPE DxgiSwapChain::SetColorSpace1(DXGI_COLOR_SPACE_TYPE ColorSpace) {
      std::lock_guard<dxvk::mutex> lock(m_lockBuffer);
  
@@ -434,7 +412,7 @@ index 71e69f98..a67c545e 100644
        return E_INVALIDARG;
  
      // Write back color space if setting it up succeeded. This way, we preserve
-@@ -1014,7 +1023,7 @@ namespace dxvk {
+@@ -1006,7 +1015,7 @@ namespace dxvk {
    }
  
  
@@ -443,7 +421,7 @@ index 71e69f98..a67c545e 100644
            DXGI_FORMAT             Format,
            DXGI_COLOR_SPACE_TYPE   ColorSpace) {
      // RGBA16 swap chains are treated as scRGB even on SDR displays,
-@@ -1026,20 +1035,52 @@ namespace dxvk {
+@@ -1018,20 +1027,52 @@ namespace dxvk {
      if (ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
        return true;
  
@@ -499,7 +477,7 @@ index 71e69f98..a67c545e 100644
        ColorSpace = Format == DXGI_FORMAT_R16G16B16A16_FLOAT
          ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
          : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-@@ -1052,11 +1093,6 @@ namespace dxvk {
+@@ -1044,11 +1085,6 @@ namespace dxvk {
  
      HRESULT hr = m_presenter->SetColorSpace(ColorSpace);
  
@@ -512,10 +490,10 @@ index 71e69f98..a67c545e 100644
    }
  
 diff --git a/src/dxgi/dxgi_swapchain.h b/src/dxgi/dxgi_swapchain.h
-index c8da01d0..1748ee6b 100644
+index 7becd55ce..75c600a04 100644
 --- a/src/dxgi/dxgi_swapchain.h
 +++ b/src/dxgi/dxgi_swapchain.h
-@@ -247,7 +247,7 @@ namespace dxvk {
+@@ -246,7 +246,7 @@ namespace dxvk {
  
      void UpdateGlobalHDRState();
  
@@ -524,7 +502,7 @@ index c8da01d0..1748ee6b 100644
              DXGI_FORMAT             Format,
              DXGI_COLOR_SPACE_TYPE   ColorSpace);
  
-@@ -255,6 +255,8 @@ namespace dxvk {
+@@ -254,6 +254,8 @@ namespace dxvk {
              UINT                    Width,
              UINT                    Height);
  
@@ -534,7 +512,7 @@ index c8da01d0..1748ee6b 100644
              DXGI_FORMAT             Format,
              DXGI_COLOR_SPACE_TYPE   ColorSpace);
 diff --git a/src/wsi/win32/wsi_monitor_win32.cpp b/src/wsi/win32/wsi_monitor_win32.cpp
-index d791bf2c..6c0f7403 100644
+index d791bf2c3..6c0f74031 100644
 --- a/src/wsi/win32/wsi_monitor_win32.cpp
 +++ b/src/wsi/win32/wsi_monitor_win32.cpp
 @@ -223,66 +223,126 @@ namespace dxvk::wsi {
@@ -737,7 +715,7 @@ index d791bf2c..6c0f7403 100644
  
  }
 diff --git a/src/wsi/win32/wsi_platform_win32.h b/src/wsi/win32/wsi_platform_win32.h
-index 06b86619..172f7d22 100644
+index 06b86619b..172f7d223 100644
 --- a/src/wsi/win32/wsi_platform_win32.h
 +++ b/src/wsi/win32/wsi_platform_win32.h
 @@ -44,6 +44,10 @@ namespace dxvk::wsi {
@@ -751,38 +729,8 @@ index 06b86619..172f7d22 100644
      // Window
  
      virtual void getWindowSize(
-diff --git a/src/wsi/wsi_edid.cpp b/src/wsi/wsi_edid.cpp
-index b9ed9fd9..048be056 100644
---- a/src/wsi/wsi_edid.cpp
-+++ b/src/wsi/wsi_edid.cpp
-@@ -28,14 +28,12 @@ namespace dxvk::wsi {
-     const di_cta_hdr_static_metadata_block* hdr_static_metadata = nullptr;
-     const di_cta_colorimetry_block* colorimetry = nullptr;
- 
--    const di_edid_cta* cta = nullptr;
--
-+    // HDR metadata and colorimetry may be in different CTA extensions.
-     for (auto exts = di_edid_get_extensions(edid); *exts != nullptr; exts++) {
--      if ((cta = di_edid_ext_get_cta(*exts)))
--        break;
--    }
-+      const di_edid_cta* cta = di_edid_ext_get_cta(*exts);
-+      if (!cta)
-+        continue;
- 
--    if (cta) {
-       for (auto blocks = di_edid_cta_get_data_blocks(cta); *blocks != nullptr; blocks++) {
-         if (!hdr_static_metadata && (hdr_static_metadata = di_cta_data_block_get_hdr_static_metadata(*blocks)))
-           continue;
-@@ -68,4 +66,4 @@ namespace dxvk::wsi {
-     return metadata;
-   }
- 
--}
-\ No newline at end of file
-+}
 diff --git a/src/wsi/wsi_monitor.h b/src/wsi/wsi_monitor.h
-index 29cd9ef7..538131d4 100644
+index 29cd9ef78..538131d49 100644
 --- a/src/wsi/wsi_monitor.h
 +++ b/src/wsi/wsi_monitor.h
 @@ -149,4 +149,17 @@ namespace dxvk::wsi {
@@ -804,10 +752,10 @@ index 29cd9ef7..538131d4 100644
 +
  }
 diff --git a/src/wsi/wsi_platform.cpp b/src/wsi/wsi_platform.cpp
-index 08f456e7..4144f298 100644
+index f5754622e..c34da2f22 100644
 --- a/src/wsi/wsi_platform.cpp
 +++ b/src/wsi/wsi_platform.cpp
-@@ -199,4 +199,12 @@ namespace dxvk::wsi {
+@@ -205,4 +205,12 @@ namespace dxvk::wsi {
      return s_driver->getMonitorEdid(hMonitor);
    }
  
@@ -821,7 +769,7 @@ index 08f456e7..4144f298 100644
 +
  }
 diff --git a/src/wsi/wsi_platform.h b/src/wsi/wsi_platform.h
-index f1fae3f1..218c47dc 100644
+index 2dfd9280b..721819081 100644
 --- a/src/wsi/wsi_platform.h
 +++ b/src/wsi/wsi_platform.h
 @@ -44,6 +44,14 @@ namespace dxvk::wsi {
@@ -839,5 +787,3 @@ index f1fae3f1..218c47dc 100644
      // Window
  
      virtual void getWindowSize(
--- 
-2.55.0

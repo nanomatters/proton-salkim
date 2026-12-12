@@ -1,19 +1,22 @@
 From: Erhan Bilgili <erhan.bilgili@gmail.com>
 Subject: [PATCH] [build] Use Wineland libdisplay-info
 
-Accept the 0.4.x EDID parser shared with regular DXVK. The Proton source
-staging rule supplies the same pinned Wineland fork, including HDMI Forum
-extension-count handling and Windows static-library support.
+Use the same 0.4.x parser and Meson options as regular DXVK. The
+Wineland fork ships its PNP IDs and has no pnp-ids build option.
 
 diff --git a/meson.build b/meson.build
+index 59586f39..e70dd7dd 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -50,7 +50,7 @@ endif
+@@ -49,8 +49,9 @@ elif not cpp.check_header('spirv/unified1/spirv.hpp')
+ endif
  
- dep_displayinfo = dependency(
-   'libdisplay-info',
--  version: ['>= 0.0.0', '< 0.2.0'],
-+  version: ['>= 0.4.0', '< 0.5.0'],
-   fallback: ['libdisplay-info', 'di_dep'],
-   default_options: ['default_library=static'],
- )
+ dep_displayinfo = dependency('libdisplay-info',
+-  fallback:         ['libdisplay-info', 'di_dep'],
+-  default_options:  ['default_library=static', 'pnp-ids=auto', 'tools=disabled'])
++  version:         ['>= 0.4.0', '< 0.5.0'],
++  fallback:        ['libdisplay-info', 'di_dep'],
++  default_options: ['default_library=static', 'tools=disabled'])
+ 
+ if platform == 'windows'
+   dxvk_so_version = {'name_prefix': ''}

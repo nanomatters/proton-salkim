@@ -1,0 +1,22 @@
+From 882df4655e72c71a1a3da22405c86104b0357878 Mon Sep 17 00:00:00 2001
+From: Philip Rebohle <philip.rebohle@tu-dortmund.de>
+Date: Mon, 14 Dec 2026 14:37:44 +0100
+Subject: [PATCH 5/5] [dxvk] Fix hud not rendering on composition path
+
+---
+ src/dxvk/dxvk_swapchain_blitter.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/dxvk/dxvk_swapchain_blitter.cpp b/src/dxvk/dxvk_swapchain_blitter.cpp
+index 9de90037f..e29b543b2 100644
+--- a/src/dxvk/dxvk_swapchain_blitter.cpp
++++ b/src/dxvk/dxvk_swapchain_blitter.cpp
+@@ -482,7 +482,7 @@ namespace dxvk {
+     m_hudRtv = m_hudImage->createView(viewInfo);
+ 
+     viewInfo.usage          = VK_IMAGE_USAGE_SAMPLED_BIT;
+-    // m_hudSrv = m_hudImage->createView(viewInfo);
++    m_hudSrv = m_hudImage->createView(viewInfo);
+   }
+ 
+ 
