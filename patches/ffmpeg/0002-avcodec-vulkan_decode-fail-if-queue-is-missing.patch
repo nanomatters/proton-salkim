@@ -1,0 +1,19 @@
+Subject: avcodec/vulkan_decode: Fail if no suitable queue is available.
+
+ff_vk_init() has already returned success when queue selection fails.
+Return ENOSYS and release the decoder context so format selection can
+retry without Vulkan.
+
+diff --git a/libavcodec/vulkan_decode.c b/libavcodec/vulkan_decode.c
+--- a/libavcodec/vulkan_decode.c
++++ b/libavcodec/vulkan_decode.c
+@@ -1305,7 +1305,8 @@ int ff_vk_decode_init(AVCodecContext *avctx)
+     if (!ctx->qf) {
+         av_log(avctx, AV_LOG_ERROR, "Decoding of %s is not supported by this device\n",
+                avcodec_get_name(avctx->codec_id));
+-        return err;
++        err = AVERROR(ENOSYS);
++        goto fail;
+     }
+
+     session_create.queueFamilyIndex = ctx->qf->idx;
