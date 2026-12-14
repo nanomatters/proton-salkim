@@ -1,0 +1,129 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Date: Mon, 14 Dec 2026 00:01:26 -0500
+Subject: [PATCH] Only show the wait dialog for slow game fixes.
+Origin: https://github.com/Open-Wine-Components/umu-protonfixes/commit/d16426b39ec89b0664937272a99e6951d9b2f113
+
+Wait one second before opening Zenity. Have the worker own the dialog
+until it exits so a concurrent stop cannot leave a window behind.
+
+---
+diff --git a/zenity.py b/zenity.py
+index d5d82d8d5..10fbade68 100644
+--- a/zenity.py
++++ b/zenity.py
+@@ -10,17 +10,11 @@ from typing import Optional
+ class ZenityWaitDialog:
+     """Implements a waiting dialog using zenity"""
+
+-    def __init__(self, zenity_bin: str) -> None:
+-        """Initialize zenity dialog
+-
+-        :param text: the message displayed in the dialog window
+-        :type text: str
++    SHOW_DELAY = 1.0
++    MIN_SHOWN = 1.0
+
+-        :param title: the title of the dialog window
+-        :type title: str
+-        """
++    def __init__(self, zenity_bin: str) -> None:
+         self._zenity = zenity_bin
+-        self._proc = None  # type: Optional[subprocess.Popen]
+         self._stop_evt = threading.Event()
+         self._thread = None  # type: Optional[threading.Thread]
+
+@@ -60,55 +54,51 @@ class ZenityWaitDialog:
+         return proc
+
+     def start(self, *, text: str, title: str = 'ProtonFixes') -> None:
+-        """Show the wait dialog"""
+-        try:
+-            self._proc = self._start_one(text, title)
+-        except FileNotFoundError:
+-            self._proc = None
+-            return
+-
+-        if not self._proc:
+-            return
+-
+-        def _watch() -> None:
+-            while not self._stop_evt.is_set():
+-                if self._proc and self._proc.poll() is not None:
+-                    try:
+-                        self._proc = self._start_one(text, title)
+-                    except FileNotFoundError:
+-                        self._proc = None
+-                        return
+-                time.sleep(0.25)
+-
+-        self._thread = threading.Thread(target=_watch, daemon=True)
++        """Avoid flashing a dialog for launches with no installation work."""
++        self._thread = threading.Thread(target=self._watch, args=(text, title), daemon=True)
+         self._thread.start()
+
+-    def stop(self) -> None:
+-        """Hide the wait dialog"""
+-        self._stop_evt.set()
+-
+-        if self._proc and self._proc.poll() is None:
+-            # Ask zenity to finish (so it auto-closes without showing OK)
++    def _watch(self, text: str, title: str) -> None:
++        # Only the worker owns the process, including when stop races with Popen.
++        if self._stop_evt.wait(self.SHOW_DELAY):
++            return
++        while not self._stop_evt.is_set():
+             try:
+-                if self._proc.stdin:
+-                    self._proc.stdin.write(b'100\n')
+-                    self._proc.stdin.flush()
+-                    self._proc.stdin.close()
+-            except Exception:
+-                pass
+-
+-            # Give it a moment to exit cleanly
++                proc = self._start_one(text, title)
++            except OSError:
++                return
++            if proc is None:
++                return
++            started = time.monotonic()
++            while proc.poll() is None:
++                if self._stop_evt.wait(0.25):
++                    self._close(proc, started)
++                    return
++            # Reopen a closed dialog only while the installation is running.
++            if proc.stdin:
++                proc.stdin.close()
++            if self._stop_evt.wait(0.25):
++                return
++
++    def _close(self, proc: subprocess.Popen, started: float) -> None:
++        remaining = self.MIN_SHOWN - (time.monotonic() - started)
++        if remaining > 0:
++            time.sleep(remaining)
++        try:
++            proc.communicate(b'100\n', timeout=1.0)
++        except subprocess.TimeoutExpired:
++            proc.terminate()
+             try:
+-                self._proc.wait(timeout=1.0)
+-            except Exception:
+-                # Fallback: kill it
+-                try:
+-                    self._proc.terminate()
+-                except Exception:
+-                    pass
++                proc.wait(timeout=1.0)
++            except subprocess.TimeoutExpired:
++                proc.kill()
++                proc.wait()
+
++    def stop(self) -> None:
++        """Wake the worker immediately, even during the initial delay."""
++        self._stop_evt.set()
+         if self._thread:
+-            self._thread.join(timeout=1.0)
++            self._thread.join()
+
+
+ __all__ = ['ZenityWaitDialog']
