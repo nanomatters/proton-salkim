@@ -1,36 +1,29 @@
 # Development files for RADV's X11 build. These libraries are never distributed.
 MESA_XCB_VERSION := 1.17.0
 MESA_XCB_PROTO_VERSION := 1.17.0
-MESA_XCB_DOWNLOADS := $(OBJ)/downloads/mesa
 MESA_XCB_SRC := $(OBJ)/src-mesa-xcb-$(MESA_XCB_VERSION)
 MESA_XCB_PROTO_SRC := $(OBJ)/src-mesa-xcb-proto-$(MESA_XCB_PROTO_VERSION)
 MESA_XCB_PROTO_OBJ := $(OBJ)/obj-mesa-xcb-proto
 MESA_XCB_PROTO_DST := $(OBJ)/dst-mesa-xcb-proto
 MESA_XCB_RULES := $(lastword $(MAKEFILE_LIST))
 
-$(MESA_XCB_DOWNLOADS)/libxcb-$(MESA_XCB_VERSION).tar.xz:
-	mkdir -p "$(MESA_XCB_DOWNLOADS)"
-	curl --fail --location --retry 3 --output "$@.tmp" \
-	    "https://xorg.freedesktop.org/archive/individual/lib/libxcb-$(MESA_XCB_VERSION).tar.xz"
-	printf '%s  %s\n' \
-	    599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55 "$@.tmp" | sha256sum --check
-	mv "$@.tmp" "$@"
+$(MESA_DOWNLOADS)/libxcb-$(MESA_XCB_VERSION).tar.xz:
+	$(call mesa-download,599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55,\
+	    https://xorg.freedesktop.org/archive/individual/lib \
+	    https://distfiles.macports.org/xorg-libxcb)
 
-$(MESA_XCB_DOWNLOADS)/xcb-proto-$(MESA_XCB_PROTO_VERSION).tar.xz:
-	mkdir -p "$(MESA_XCB_DOWNLOADS)"
-	curl --fail --location --retry 3 --output "$@.tmp" \
-	    "https://xorg.freedesktop.org/archive/individual/proto/xcb-proto-$(MESA_XCB_PROTO_VERSION).tar.xz"
-	printf '%s  %s\n' \
-	    2c1bacd2110f4799f74de6ebb714b94cf6f80fb112316b1219480fd22562148c "$@.tmp" | sha256sum --check
-	mv "$@.tmp" "$@"
+$(MESA_DOWNLOADS)/xcb-proto-$(MESA_XCB_PROTO_VERSION).tar.xz:
+	$(call mesa-download,2c1bacd2110f4799f74de6ebb714b94cf6f80fb112316b1219480fd22562148c,\
+	    https://xorg.freedesktop.org/archive/individual/proto \
+	    https://distfiles.macports.org/xorg-xcb-proto)
 
 $(OBJ)/.mesa-xcb-source: \
-    $(MESA_XCB_DOWNLOADS)/libxcb-$(MESA_XCB_VERSION).tar.xz \
-    $(MESA_XCB_DOWNLOADS)/xcb-proto-$(MESA_XCB_PROTO_VERSION).tar.xz
+    $(MESA_DOWNLOADS)/libxcb-$(MESA_XCB_VERSION).tar.xz \
+    $(MESA_DOWNLOADS)/xcb-proto-$(MESA_XCB_PROTO_VERSION).tar.xz
 	mkdir -p "$(MESA_XCB_SRC)" "$(MESA_XCB_PROTO_SRC)"
-	tar -xf "$(MESA_XCB_DOWNLOADS)/libxcb-$(MESA_XCB_VERSION).tar.xz" \
+	tar -xf "$(MESA_DOWNLOADS)/libxcb-$(MESA_XCB_VERSION).tar.xz" \
 	    --strip-components=1 -C "$(MESA_XCB_SRC)"
-	tar -xf "$(MESA_XCB_DOWNLOADS)/xcb-proto-$(MESA_XCB_PROTO_VERSION).tar.xz" \
+	tar -xf "$(MESA_DOWNLOADS)/xcb-proto-$(MESA_XCB_PROTO_VERSION).tar.xz" \
 	    --strip-components=1 -C "$(MESA_XCB_PROTO_SRC)"
 	touch "$@"
 

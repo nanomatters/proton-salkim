@@ -7,6 +7,27 @@ ifeq ($(WITHOUT_STEAMRT_DEPENDS),1)
 include $(SRC)/steamrtdeps/build-wayland-protocols.mk
 endif
 
+MESA_DOWNLOADS := $(OBJ)/downloads/mesa
+
+# $(1) is the pinned SHA-256, $(2) lists source directories in preference order.
+define mesa-download
+	mkdir -p "$(@D)"
+	@set -e; \
+	tmp=$$(mktemp "$@.XXXXXX"); \
+	trap 'rm -f "$$tmp"' EXIT; \
+	for source in $(2); do \
+	    echo "Downloading $$source/$(@F)"; \
+	    if curl --fail --location --silent --show-error --proto '=https' \
+	            --connect-timeout 10 --max-time 120 --retry 1 \
+	            --output "$$tmp" "$$source/$(@F)" && \
+	        printf '%s  %s\n' '$(1)' "$$tmp" | sha256sum --check; then \
+	        mv "$$tmp" "$@"; \
+	        exit 0; \
+	    fi; \
+	done; \
+	echo "No verified download for $(@F)" >&2; exit 1
+endef
+
 include $(SRC)/make/mesa-xcb.mk
 
 MESA_MESON_ARGS := \
@@ -33,16 +54,14 @@ MESA_SRC := $(OBJ)/src-mesa
 MESA_ORIGIN := $(MESA_UPSTREAM_ORIGIN)
 
 MESA_LIBDRM := $(MESA_SRC)/subprojects/libdrm-2.4.134
-MESA_LIBDRM_ARCHIVE := $(MESA_XCB_DOWNLOADS)/libdrm-2.4.134.tar.xz
+MESA_LIBDRM_ARCHIVE := $(MESA_DOWNLOADS)/libdrm-2.4.134.tar.xz
 MESA_LIBDRM_PATCH := $(SRCDIR)/patches/libdrm/amdgpu-use-augmented-va-tree.patch
 MESA_LIBDRM_WRAP := $(SRCDIR)/make/libdrm.wrap
 
 $(MESA_LIBDRM_ARCHIVE):
-	mkdir -p "$(dir $@)"
-	curl --fail --location --retry 3 --output "$@.tmp" \
-	    https://dri.freedesktop.org/libdrm/libdrm-2.4.134.tar.xz
-	printf '%s  %s\n' ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95 "$@.tmp" | sha256sum --check
-	mv "$@.tmp" "$@"
+	$(call mesa-download,ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95,\
+	    https://dri.freedesktop.org/libdrm \
+	    https://sources.buildroot.net/libdrm)
 
 $(OBJ)/.mesa-post-source: $(OBJ)/.mesa-upstream-post-source $(SRCDIR)/make/build-mesa.mk $(MESA_LIBDRM_ARCHIVE) $(MESA_LIBDRM_PATCH) $(MESA_LIBDRM_WRAP)
 	rsync -arc --delete --exclude=/subprojects/libdrm-2.4.134 "$(MESA_UPSTREAM_SRC)/" "$(MESA_SRC)/"
