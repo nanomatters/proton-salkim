@@ -54,14 +54,17 @@ selects the Lite model by default. Set `WINE_FSR4_LITE=0` to disable that
 choice. On a compatible discrete GPU, use `WINE_FSR4_LITE=1` to request Lite.
 A system with both integrated and discrete graphics gets no automatic Lite
 override. When you supply `WINE_FSR4_PROVIDER` yourself, you also choose
-whether to set Lite. Current providers with an INT8 model work on compatible
-hardware without the old `DXIL_SPIRV_CONFIG=wmma_rdna3_workaround` option.
+whether to set Lite.
 
 With a compatible provider, AMD's machine learning frame generation is
 requested automatically on hardware with native FP8 support. Set
 `PROTON_MLFG_UPGRADE=0` to disable that request or `1` to request it explicitly.
 Upscaling and frame generation have separate versions and a game can use either
 feature on its own.
+
+On RDNA 3, MLFG 4.0.2 requires `DXIL_SPIRV_CONFIG=wmma_rdna3_workaround`
+for FP8 emulation. Setting `PROTON_MLFG_UPGRADE=1` alone does not enable
+emulation. FSR 4 INT8 upscaling works without the workaround.
 
 ### Show the version in the game
 

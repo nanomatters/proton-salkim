@@ -71,7 +71,7 @@ For settings with the `WINE_` prefix, see [Wine environment variables](#wine-env
 | `PROTON_UPSCALER_UPGRADE` | `0` or `1` | Off | Downloads and shares the selected FSR, FidelityFX, DLSS and XeSS components on compatible hardware. |
 | `PROTON_UPSCALER_INFO` | `0` or `1` | Off | Shows the vendor indicators for FSR and DLSS when available. Works independently of upgrades. |
 | `PROTON_MLFG_UPGRADE` | `0` or `1` | Automatic on hardware with native FP8 | Requests or disables AMD's machine learning frame generation upgrade when a provider is active. The game must support frame generation. |
-| `DXIL_SPIRV_CONFIG` | `wmma_rdna3_workaround` for legacy FSR | Off | Enables the older RDNA 3 shader workaround for FSR providers that expect FP8. Current INT8 providers work without it. |
+| `DXIL_SPIRV_CONFIG` | `wmma_rdna3_workaround` | Off | Enables FP8 emulation on RDNA 3. Machine learning frame generation (MLFG 4.0.2) requires it. FSR 4 INT8 upscaling works without it. |
 | `PROTON_USE_OPTISCALER` | `0`, `1`, stable version, `nightly` or `nightly-YYYYMMDD` | Off | Enables OptiScaler and prepares its dependencies. Use `1` for the default stable release. |
 | `PROTON_OPTISCALER_CONFIG` | `Section.Key=Value` | No overrides | Sets existing options in `OptiScaler.ini`. |
 | `PROTON_OPTISCALER_NAME` | DLL filename | `dxgi.dll` | Chooses the proxy DLL name Wine uses to load OptiScaler. |
