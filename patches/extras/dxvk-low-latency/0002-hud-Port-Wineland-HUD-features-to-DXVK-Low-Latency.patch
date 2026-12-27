@@ -116,7 +116,7 @@ index 35d56c0ba..81c12a095 100644
 +FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 +OTHER DEALINGS IN THE FONT SOFTWARE.
 diff --git a/README.md b/README.md
-index dc86eddc4..93afec3d8 100644
+index dc86eddc4..55e7ff88c 100644
 --- a/README.md
 +++ b/README.md
 @@ -199,7 +199,77 @@ Manipulation of Direct3D libraries in multi-player games may be considered cheat
@@ -190,9 +190,9 @@ index dc86eddc4..93afec3d8 100644
 +- `latency.present.graph`: Graphs Present latency in ms.
 +- `latency.interval.graph`: Graphs Output interval in ms (output cadence, not input latency).
 +  These graphs use complete per-present timing reports without FPS-style averaging.
-+  Missing measurements leave gaps, not zero values. Spacing between valid reports
-+  is connected. A bucket containing a missing measurement stays a gap even if it
-+  also contains valid samples. Numeric headings refresh every 500 ms.
++  Each graph column shows the range of valid measurements in that interval.
++  Missing measurements break the line without hiding valid samples in the same column.
++  Headings refresh every 500 ms and show `--` when no measurements remain in the history.
 +  D3D12 graphs require a vkd3d-proton build with the per-frame telemetry interface.
 +  Older builds continue to support the text readings. No additional GPU waits are introduced.
  - `frametimes`: Shows a frame time graph.
@@ -6352,10 +6352,10 @@ index ea7d4abb9..cc46c6b21 100644
 +}
 diff --git a/src/dxvk/hud/dxvk_hud_graph.cpp b/src/dxvk/hud/dxvk_hud_graph.cpp
 new file mode 100644
-index 000000000..8cdb89706
+index 000000000..e589f4fe1
 --- /dev/null
 +++ b/src/dxvk/hud/dxvk_hud_graph.cpp
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,231 @@
 +#include "dxvk_hud_graph.h"
 +
 +#include <algorithm>
@@ -6447,12 +6447,6 @@ index 000000000..8cdb89706
 +      bucket.index = index;
 +    }
 +    bucket.missing = true;
-+
-+    if (timeNs >= m_lastTimeNs) {
-+      m_lastTimeNs = timeNs;
-+      m_lastTextUpdateNs = -1;
-+      m_valueText = "--";
-+    }
 +  }
 +
 +
@@ -6461,7 +6455,7 @@ index 000000000..8cdb89706
 +    if (m_lastTimeNs >= 0 && m_lastTimeNs / m_bucketDurationNs <=
 +        m_timeNs / m_bucketDurationNs - int64_t(BucketCount)) {
 +      m_valueText = "--";
-+      m_lastTextUpdateNs = -1;
++      m_lastTimeNs = m_lastTextUpdateNs = -1;
 +    }
 +  }
 +
@@ -6539,7 +6533,8 @@ index 000000000..8cdb89706
 +      int32_t y0 = mapY(hi), y1 = mapY(lo);
 +      // Adjacent columns with identical pixel coverage are one rectangle.
 +      // This also reduces vertices and copies in the D3D12 HUD path.
-+      if (runSize.x && runPosition.y == y0 && runSize.y == y1 - y0 + 1)
++      if (runSize.x && runPosition.x + runSize.x == position.x + x0 &&
++          runPosition.y == y0 && runSize.y == y1 - y0 + 1)
 +        runSize.x += x1 - x0;
 +      else {
 +        flushRun();
@@ -6555,11 +6550,13 @@ index 000000000..8cdb89706
 +      const auto& bucket = m_buckets[index % BucketCount];
 +      if (bucket.index != index)
 +        continue;
-+      // A missing report breaks its whole bucket, even if valid reports share
-+      // it. Merely empty buckets between measured frames are not missing data.
++
++      // Discarded presents can share a bucket with displayed frames.
++      // Keep the measured range, but break interpolation across the gap.
 +      if (bucket.missing) {
-+        flushRun();
 +        previousColumn = BucketCount;
++        if (bucket.lastTimeNs >= 0)
++          drawColumn(i, bucket.minimum, bucket.maximum);
 +        continue;
 +      }
 +
