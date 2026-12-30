@@ -8,15 +8,47 @@
  #include <libavutil/stereo3d.h>
  #include <libavutil/mastering_display_metadata.h>
 
-@@ -461,6 +462,34 @@
+@@ -461,6 +462,84 @@
    gst_buffer_replace (&ffmpegdec->palette, NULL);
  }
 
++G_LOCK_DEFINE_STATIC (vulkan_device);
++#define VULKAN_DEVICE_KEY "gst-libav-h264-vulkan-device"
++
++static void
++unref_vulkan_device (gpointer data)
++{
++  AVBufferRef *device = data;
++
++  av_buffer_unref (&device);
++}
++
++static void
++check_vulkan_error (AVCodecContext * context, gint err)
++{
++  GObject *registry;
++  AVBufferRef *device;
++
++  if (!context->hw_device_ctx
++      || (err != AVERROR_EXTERNAL && err != AVERROR (EIO)))
++    return;
++
++  /* A failure on a private device must not evict the cached device. */
++  registry = G_OBJECT (gst_registry_get ());
++  G_LOCK (vulkan_device);
++  device = g_object_get_data (registry, VULKAN_DEVICE_KEY);
++  if (device && device->buffer == context->hw_device_ctx->buffer)
++    g_object_set_data (registry, VULKAN_DEVICE_KEY, NULL);
++  G_UNLOCK (vulkan_device);
++}
++
 +static void
 +gst_ffmpegviddec_try_vulkan (GstFFMpegVidDec * ffmpegdec, const AVCodec * codec)
 +{
 +  AVCodecContext *context = ffmpegdec->context;
 +  const AVCodecHWConfig *config;
++  GObject *registry;
++  AVBufferRef *device;
 +  gint i, ret;
 +
 +  if (codec->id != AV_CODEC_ID_H264 || context->lowres
@@ -31,19 +63,37 @@
 +  if (!config)
 +    return;
 +
-+  /* FFmpeg checks the video queue and stream profile during format
-+   * selection, then retries in software if hardware setup fails. */
++  /* Reuse the default device only when the registry owns its last reference.
++   * Concurrent decoders must keep their own queues and host imports. */
++  registry = G_OBJECT (gst_registry_get ());
++  G_LOCK (vulkan_device);
++  device = g_object_get_data (registry, VULKAN_DEVICE_KEY);
++  if (device && av_buffer_get_ref_count (device) == 1) {
++    context->hw_device_ctx = av_buffer_ref (device);
++    G_UNLOCK (vulkan_device);
++    return;
++  }
++  G_UNLOCK (vulkan_device);
++
 +  ret = av_hwdevice_ctx_create (&context->hw_device_ctx,
 +      AV_HWDEVICE_TYPE_VULKAN, NULL, NULL, 0);
-+  if (ret < 0)
++  if (ret < 0) {
 +    GST_INFO_OBJECT (ffmpegdec, "Vulkan device unavailable: %s",
 +        av_err2str (ret));
++    return;
++  }
++
++  G_LOCK (vulkan_device);
++  if (!g_object_get_data (registry, VULKAN_DEVICE_KEY))
++    g_object_set_data_full (registry, VULKAN_DEVICE_KEY,
++        av_buffer_ref (context->hw_device_ctx), unref_vulkan_device);
++  G_UNLOCK (vulkan_device);
 +}
 +
  /* with LOCK */
  static gboolean
  gst_ffmpegviddec_open (GstFFMpegVidDec * ffmpegdec)
-@@ -470,6 +499,7 @@
+@@ -470,6 +549,7 @@
 
    oclass = GST_FFMPEGVIDDEC_GET_CLASS (ffmpegdec);
 
@@ -51,7 +101,7 @@
    if (gst_ffmpeg_avcodec_open (ffmpegdec->context, oclass->in_plugin) < 0)
      goto could_not_open;
 
-@@ -1041,7 +1071,8 @@
+@@ -1041,7 +1121,8 @@
  {
    GstFFMpegVidDecClass *oclass;
 
@@ -61,7 +111,7 @@
      return FALSE;
 
    oclass = GST_FFMPEGVIDDEC_GET_CLASS (ffmpegdec);
-@@ -1150,7 +1181,8 @@
+@@ -1150,7 +1231,8 @@
      GST_DEBUG_OBJECT (ffmpegdec, "storing opaque %p", dframe);
    }
 
@@ -71,7 +121,7 @@
      goto no_dr;
 
    gst_ffmpegviddec_ensure_internal_pool (ffmpegdec, picture,
-@@ -1230,6 +1262,24 @@
+@@ -1230,6 +1312,24 @@
       * when our data can be freed. Just putting our data into the first free
       * buffer might not work if there are too many allocated already
       */
@@ -96,7 +146,7 @@
      if (picture->buf[0]) {
        dframe->avbuffer = picture->buf[0];
        picture->buf[0] =
-@@ -1270,6 +1320,19 @@
+@@ -1270,6 +1370,19 @@
    }
  }
 
@@ -116,7 +166,7 @@
  static gboolean
  picture_changed (GstFFMpegVidDec * ffmpegdec, AVFrame * picture,
      gboolean one_field)
-@@ -1312,7 +1375,7 @@
+@@ -1312,7 +1425,7 @@
    }
    return !(ffmpegdec->pic_width == picture->width
        && ffmpegdec->pic_height == picture->height
@@ -125,7 +175,7 @@
        && ffmpegdec->pic_par_n == picture->sample_aspect_ratio.num
        && ffmpegdec->pic_par_d == picture->sample_aspect_ratio.den
        && ffmpegdec->cur_multiview_mode == ffmpegdec->picture_multiview_mode
-@@ -1380,11 +1443,11 @@
+@@ -1380,11 +1493,11 @@
        picture->width, picture->height,
        picture->sample_aspect_ratio.num, picture->sample_aspect_ratio.den,
        context->time_base.num, context->time_base.den,
@@ -139,7 +189,7 @@
    ffmpegdec->pic_width = picture->width;
    ffmpegdec->pic_height = picture->height;
    ffmpegdec->pic_par_n = picture->sample_aspect_ratio.num;
-@@ -1920,12 +1983,72 @@
+@@ -1920,12 +2033,72 @@
    }
  }
 
@@ -214,7 +264,7 @@
    GstVideoFrame vframe;
    GstVideoInfo *info;
    guint c;
-@@ -1965,9 +2088,18 @@
+@@ -1965,9 +2138,19 @@
      }
    }
 
@@ -224,6 +274,7 @@
 
 -  if (av_frame_copy (&pic, outpic) != 0) {
 +    if (err < 0) {
++      check_vulkan_error (ffmpegdec->context, err);
 +      gst_video_frame_unmap (&vframe);
 +      gst_clear_buffer (&frame->output_buffer);
 +      GST_VIDEO_DECODER_ERROR (ffmpegdec, 1, STREAM, DECODE,
@@ -235,7 +286,7 @@
      GST_ERROR_OBJECT (ffmpegdec, "Failed to copy output frame");
      ret = GST_FLOW_ERROR;
    }
-@@ -2013,9 +2145,11 @@
+@@ -2013,9 +2196,11 @@
    gint res;
    gboolean got_frame = FALSE;
    gboolean mode_switch;
@@ -248,7 +299,13 @@
 
    if (G_UNLIKELY (!ffmpegdec->context))
      goto no_codec;
-@@ -2049,6 +2183,33 @@
+@@ -2044,11 +2229,40 @@
+     GST_DEBUG_OBJECT (ffmpegdec, "Context was entirely flushed");
+     goto beach;
+   } else if (res < 0) {
++    check_vulkan_error (ffmpegdec->context, res);
+     GST_VIDEO_DECODER_ERROR (ffmpegdec, 1, STREAM, DECODE, (NULL),
+         ("Video decoding error"), *ret);
      goto beach;
    }
 
@@ -264,6 +321,7 @@
 +    if (res >= 0)
 +      res = av_frame_apply_cropping (download, AV_FRAME_CROP_UNALIGNED);
 +    if (res < 0) {
++      check_vulkan_error (ffmpegdec->context, res);
 +      GST_VIDEO_DECODER_ERROR (ffmpegdec, 1, STREAM, DECODE,
 +          ("Failed to download Vulkan video frame"), ("%s", av_err2str (res)),
 +          *ret);
@@ -282,7 +340,7 @@
    got_frame = TRUE;
 
    /* get the output picture timing info again */
-@@ -2122,16 +2283,16 @@
+@@ -2122,16 +2336,16 @@
        !!(ffmpegdec->picture->flags & AV_FRAME_FLAG_CORRUPT));
 
    if (!gst_ffmpegviddec_negotiate (ffmpegdec, ffmpegdec->context,
@@ -302,7 +360,7 @@
      gst_buffer_unref (tmp);
    }
  #ifndef G_DISABLE_ASSERT
-@@ -2151,7 +2312,7 @@
+@@ -2151,7 +2365,7 @@
  #endif
    gst_object_unref (pool);
 
@@ -311,7 +369,7 @@
      goto no_output;
 
    /* Mark corrupted frames as corrupted */
-@@ -2241,6 +2402,8 @@
+@@ -2241,6 +2455,8 @@
      g_list_free (ol);
    }
 
@@ -320,7 +378,7 @@
    av_frame_unref (ffmpegdec->picture);
 
    if (input_frame)
-@@ -2275,7 +2438,16 @@
+@@ -2275,7 +2491,16 @@
        output_frame);
    GST_VIDEO_DECODER_STREAM_LOCK (ffmpegdec);
 
@@ -337,7 +395,7 @@
    GST_DEBUG_OBJECT (ffmpegdec, "return flow %s, got frame: %d",
        gst_flow_get_name (*ret), got_frame);
    return got_frame;
-@@ -2284,8 +2456,11 @@
+@@ -2284,8 +2509,11 @@
  no_output:
    {
      GST_DEBUG_OBJECT (ffmpegdec, "no output buffer");
@@ -350,4 +408,42 @@
 +          GST_FFMPEG_VIDEO_CODEC_FRAME_FLAG_ALLOCATED);
      gst_video_decoder_drop_frame (GST_VIDEO_DECODER (ffmpegdec), output_frame);
      goto beach;
+   }
+@@ -2336,13 +2564,16 @@
+   GstFFMpegVidDec *ffmpegdec = GST_FFMPEGVIDDEC (decoder);
+   GstFlowReturn ret = GST_FLOW_OK;
+   gboolean got_frame = FALSE;
++  gint res;
+
+   if (!ffmpegdec->context)
+     return GST_FLOW_OK;
+
+   GST_VIDEO_DECODER_STREAM_UNLOCK (ffmpegdec);
+-  if (avcodec_send_packet (ffmpegdec->context, NULL)) {
++  res = avcodec_send_packet (ffmpegdec->context, NULL);
++  if (res) {
+     GST_VIDEO_DECODER_STREAM_LOCK (ffmpegdec);
++    check_vulkan_error (ffmpegdec->context, res);
+     goto send_packet_failed;
+   }
+   GST_VIDEO_DECODER_STREAM_LOCK (ffmpegdec);
+@@ -2382,6 +2613,7 @@
+   GstMapInfo minfo;
+   GstFlowReturn ret = GST_FLOW_OK;
+   AVPacket *packet;
++  gint res;
+
+   if (G_UNLIKELY (!ffmpegdec->context)) {
+     gst_video_codec_frame_unref (frame);
+@@ -2470,8 +2702,10 @@
+    * See https://bugzilla.gnome.org/show_bug.cgi?id=726020
+    */
+   GST_VIDEO_DECODER_STREAM_UNLOCK (ffmpegdec);
+-  if (avcodec_send_packet (ffmpegdec->context, packet) < 0) {
++  res = avcodec_send_packet (ffmpegdec->context, packet);
++  if (res < 0) {
+     GST_VIDEO_DECODER_STREAM_LOCK (ffmpegdec);
++    check_vulkan_error (ffmpegdec->context, res);
+     av_packet_free (&packet);
+     goto send_packet_failed;
    }
