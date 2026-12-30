@@ -235,8 +235,12 @@
      GST_ERROR_OBJECT (ffmpegdec, "Failed to copy output frame");
      ret = GST_FLOW_ERROR;
    }
-@@ -2016,6 +2148,8 @@
-   GstVideoCodecFrame *output_frame;
+@@ -2013,9 +2145,11 @@
+   gint res;
+   gboolean got_frame = FALSE;
+   gboolean mode_switch;
+-  GstVideoCodecFrame *output_frame;
++  GstVideoCodecFrame *output_frame, *download_frame = NULL;
    GstFFMpegVidDecVideoFrame *out_dframe;
    GstBufferPool *pool;
 +  AVFrame *picture = ffmpegdec->picture;
@@ -307,15 +311,33 @@
      goto no_output;
 
    /* Mark corrupted frames as corrupted */
-@@ -2276,6 +2437,7 @@
+@@ -2241,6 +2402,8 @@
+     g_list_free (ol);
+   }
+
++  if (ffmpegdec->picture->format == AV_PIX_FMT_VULKAN)
++    download_frame = gst_video_codec_frame_ref (output_frame);
+   av_frame_unref (ffmpegdec->picture);
+
+   if (input_frame)
+@@ -2275,7 +2438,16 @@
+       output_frame);
    GST_VIDEO_DECODER_STREAM_LOCK (ffmpegdec);
 
++  /* FFmpeg can retain the codec frame for a reference picture. Once
++   * finish_frame has passed the download downstream, only the Vulkan
++   * image is needed for decoding subsequent frames. */
++  if (download_frame) {
++    gst_clear_buffer (&download_frame->output_buffer);
++    gst_video_codec_frame_unref (download_frame);
++  }
++
  beach:
 +  av_frame_free (&download);
    GST_DEBUG_OBJECT (ffmpegdec, "return flow %s, got frame: %d",
        gst_flow_get_name (*ret), got_frame);
    return got_frame;
-@@ -2284,8 +2446,11 @@
+@@ -2284,8 +2456,11 @@
  no_output:
    {
      GST_DEBUG_OBJECT (ffmpegdec, "no output buffer");
