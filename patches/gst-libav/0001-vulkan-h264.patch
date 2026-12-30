@@ -51,7 +51,7 @@
    if (gst_ffmpeg_avcodec_open (ffmpegdec->context, oclass->in_plugin) < 0)
      goto could_not_open;
 
-@@ -1038,7 +1068,8 @@
+@@ -1041,7 +1071,8 @@
  {
    GstFFMpegVidDecClass *oclass;
 
@@ -61,7 +61,7 @@
      return FALSE;
 
    oclass = GST_FFMPEGVIDDEC_GET_CLASS (ffmpegdec);
-@@ -1147,7 +1178,8 @@
+@@ -1150,7 +1181,8 @@
      GST_DEBUG_OBJECT (ffmpegdec, "storing opaque %p", dframe);
    }
 
@@ -71,7 +71,7 @@
      goto no_dr;
 
    gst_ffmpegviddec_ensure_internal_pool (ffmpegdec, picture,
-@@ -1227,6 +1259,24 @@
+@@ -1230,6 +1262,24 @@
       * when our data can be freed. Just putting our data into the first free
       * buffer might not work if there are too many allocated already
       */
@@ -96,8 +96,112 @@
      if (picture->buf[0]) {
        dframe->avbuffer = picture->buf[0];
        picture->buf[0] =
-@@ -1919,10 +1969,11 @@
+@@ -1270,6 +1320,19 @@
+   }
+ }
 
++/* Negotiate the format of the download before allocating the output. */
++static enum AVPixelFormat
++get_output_format (const AVFrame * picture)
++{
++  if (picture->format == AV_PIX_FMT_VULKAN && picture->hw_frames_ctx) {
++    const AVHWFramesContext *frames =
++        (const AVHWFramesContext *) picture->hw_frames_ctx->data;
++
++    return frames->sw_format;
++  }
++  return picture->format;
++}
++
+ static gboolean
+ picture_changed (GstFFMpegVidDec * ffmpegdec, AVFrame * picture,
+     gboolean one_field)
+@@ -1312,7 +1375,7 @@
+   }
+   return !(ffmpegdec->pic_width == picture->width
+       && ffmpegdec->pic_height == picture->height
+-      && ffmpegdec->pic_pix_fmt == picture->format
++      && ffmpegdec->pic_pix_fmt == get_output_format (picture)
+       && ffmpegdec->pic_par_n == picture->sample_aspect_ratio.num
+       && ffmpegdec->pic_par_d == picture->sample_aspect_ratio.den
+       && ffmpegdec->cur_multiview_mode == ffmpegdec->picture_multiview_mode
+@@ -1380,11 +1443,11 @@
+       picture->width, picture->height,
+       picture->sample_aspect_ratio.num, picture->sample_aspect_ratio.den,
+       context->time_base.num, context->time_base.den,
+-      picture->format, ticks_per_frame,
++      get_output_format (picture), ticks_per_frame,
+       picture_interlaced, pic_field_order,
+       ffmpegdec->picture_multiview_mode, ffmpegdec->picture_multiview_flags);
+
+-  ffmpegdec->pic_pix_fmt = picture->format;
++  ffmpegdec->pic_pix_fmt = get_output_format (picture);
+   ffmpegdec->pic_width = picture->width;
+   ffmpegdec->pic_height = picture->height;
+   ffmpegdec->pic_par_n = picture->sample_aspect_ratio.num;
+@@ -1920,12 +1983,72 @@
+   }
+ }
+
++/* Vulkan downloads are synchronous. The GstVideoFrame owns the mapping. */
++static void
++release_mapped_buffer (void *opaque, uint8_t * data)
++{
++}
++
++static gboolean
++can_download_nv12 (const AVFrame * src, const AVFrame * dst,
++    const GstVideoFrame * frame)
++{
++  const AVHWFramesContext *frames =
++      (const AVHWFramesContext *) src->hw_frames_ctx->data;
++  gint stride = dst->linesize[0];
++
++  /* FFmpeg requires space for the entire surface, including padded rows. */
++  if (dst->format != AV_PIX_FMT_NV12 || dst->width != src->width
++      || dst->height != src->height || frames->width != src->width
++      || frames->height < src->height || (frames->height & 1)
++      || stride <= 0 || (stride & 1) || stride < frames->width
++      || stride != dst->linesize[1] || gst_buffer_n_memory (frame->buffer) != 1
++      || frame->map[0].data != dst->data[0])
++    return FALSE;
++
++  /* Check the row count before multiplying by the stride on 32-bit. */
++  if (frame->map[0].size / stride < (gsize) frames->height + frames->height / 2)
++    return FALSE;
++
++  return dst->data[1] == dst->data[0] + (gsize) frames->height * stride;
++}
++
++static int
++download_vulkan_frame (AVFrame * dst, const AVFrame * src,
++    const GstVideoFrame * frame)
++{
++  AVFrame *tmp;
++  int ret;
++
++  if (can_download_nv12 (src, dst, frame)) {
++    dst->extended_data = dst->data;
++    dst->buf[0] = av_buffer_create (dst->data[0], frame->map[0].size,
++        release_mapped_buffer, NULL, 0);
++    if (dst->buf[0]) {
++      ret = av_hwframe_transfer_data (dst, src, 0);
++      av_buffer_unref (&dst->buf[0]);
++      if (ret >= 0)
++        return ret;
++    }
++  }
++
++  tmp = av_frame_alloc ();
++  if (!tmp)
++    return AVERROR (ENOMEM);
++  ret = av_hwframe_transfer_data (tmp, src, 0);
++  if (ret >= 0)
++    ret = av_frame_copy (dst, tmp);
++  av_frame_free (&tmp);
++  return ret;
++}
++
  /* get an outbuf buffer with the current picture */
  static GstFlowReturn
 -get_output_buffer (GstFFMpegVidDec * ffmpegdec, GstVideoCodecFrame * frame)
@@ -110,18 +214,28 @@
    GstVideoFrame vframe;
    GstVideoInfo *info;
    guint c;
-@@ -1962,9 +2013,7 @@
+@@ -1965,9 +2088,18 @@
      }
    }
 
 -  outpic = ffmpegdec->picture;
--
++  if (picture->format == AV_PIX_FMT_VULKAN) {
++    int err = download_vulkan_frame (&pic, picture, &vframe);
+
 -  if (av_frame_copy (&pic, outpic) != 0) {
-+  if (av_frame_copy (&pic, picture) != 0) {
++    if (err < 0) {
++      gst_video_frame_unmap (&vframe);
++      gst_clear_buffer (&frame->output_buffer);
++      GST_VIDEO_DECODER_ERROR (ffmpegdec, 1, STREAM, DECODE,
++          ("Failed to download Vulkan video frame"), ("%s", av_err2str (err)),
++          ret);
++      return ret;
++    }
++  } else if (av_frame_copy (&pic, picture) != 0) {
      GST_ERROR_OBJECT (ffmpegdec, "Failed to copy output frame");
      ret = GST_FLOW_ERROR;
    }
-@@ -2013,6 +2062,8 @@
+@@ -2016,6 +2148,8 @@
    GstVideoCodecFrame *output_frame;
    GstFFMpegVidDecVideoFrame *out_dframe;
    GstBufferPool *pool;
@@ -130,13 +244,14 @@
 
    if (G_UNLIKELY (!ffmpegdec->context))
      goto no_codec;
-@@ -2044,6 +2095,29 @@
-     GST_VIDEO_DECODER_ERROR (ffmpegdec, 1, STREAM, DECODE, (NULL),
-         ("Video decoding error"), *ret);
+@@ -2049,6 +2183,33 @@
      goto beach;
-+  }
-+
-+  if (picture->format == AV_PIX_FMT_VULKAN) {
+   }
+
++  /* Cropping must run on a software frame before negotiating its size. */
++  if (picture->format == AV_PIX_FMT_VULKAN
++      && (get_output_format (picture) != AV_PIX_FMT_NV12 || picture->crop_left
++          || picture->crop_top || picture->crop_right || picture->crop_bottom)) {
 +    download = av_frame_alloc ();
 +    res = download ? av_hwframe_transfer_data (download, picture, 0)
 +        : AVERROR (ENOMEM);
@@ -152,15 +267,18 @@
 +      goto beach;
 +    }
 +
-+    if (!ffmpegdec->output_state || ffmpegdec->pic_pix_fmt != download->format)
-+      GST_INFO_OBJECT (ffmpegdec, "Decoding H.264 with Vulkan Video");
-+
 +    /* Keep the original picture alive while using its codec frame. */
 +    picture = download;
-   }
-
++  }
++
++  if (ffmpegdec->picture->format == AV_PIX_FMT_VULKAN && (!ffmpegdec->output_state
++          || ffmpegdec->pic_pix_fmt != get_output_format (picture)))
++    GST_INFO_OBJECT (ffmpegdec, "Decoding H.264 with Vulkan Video");
++
    got_frame = TRUE;
-@@ -2119,16 +2193,16 @@
+
+   /* get the output picture timing info again */
+@@ -2122,16 +2283,16 @@
        !!(ffmpegdec->picture->flags & AV_FRAME_FLAG_CORRUPT));
 
    if (!gst_ffmpegviddec_negotiate (ffmpegdec, ffmpegdec->context,
@@ -180,7 +298,16 @@
      gst_buffer_unref (tmp);
    }
  #ifndef G_DISABLE_ASSERT
-@@ -2273,6 +2347,7 @@
+@@ -2151,7 +2312,7 @@
+ #endif
+   gst_object_unref (pool);
+
+-  if (G_UNLIKELY (*ret != GST_FLOW_OK))
++  if (G_UNLIKELY (*ret != GST_FLOW_OK || !output_frame->output_buffer))
+     goto no_output;
+
+   /* Mark corrupted frames as corrupted */
+@@ -2276,6 +2437,7 @@
    GST_VIDEO_DECODER_STREAM_LOCK (ffmpegdec);
 
  beach:
@@ -188,12 +315,14 @@
    GST_DEBUG_OBJECT (ffmpegdec, "return flow %s, got frame: %d",
        gst_flow_get_name (*ret), got_frame);
    return got_frame;
-@@ -2281,8 +2356,9 @@
+@@ -2284,8 +2446,11 @@
  no_output:
    {
      GST_DEBUG_OBJECT (ffmpegdec, "no output buffer");
 -    GST_VIDEO_CODEC_FRAME_FLAG_UNSET (input_frame,
 -        GST_FFMPEG_VIDEO_CODEC_FRAME_FLAG_ALLOCATED);
++    if (ffmpegdec->picture->format == AV_PIX_FMT_VULKAN)
++      av_frame_unref (ffmpegdec->picture);
 +    if (input_frame)
 +      GST_VIDEO_CODEC_FRAME_FLAG_UNSET (input_frame,
 +          GST_FFMPEG_VIDEO_CODEC_FRAME_FLAG_ALLOCATED);
