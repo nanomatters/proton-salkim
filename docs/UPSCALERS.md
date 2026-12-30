@@ -130,3 +130,18 @@ their ordinary setup.
 
 Each OptiScaler prefix also uses about 59 MB for its DLSS discovery file.
 Downloads are cached and a failed Streamline update keeps a working installation.
+
+### Custom OptiScaler providers
+
+Use an OptiScaler build that supports custom providers, such as a recent nightly.
+Set `PROTON_OPTISCALER_PROVIDER` to the directory containing your provider folders.
+
+```sh
+PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_PROVIDER="$HOME/Games/OptiScalerProviders" %command%
+```
+
+For example, place a DLL at `OptiScalerProviders/MyUpscaler/ffx/engine.dll`.
+Keep any accompanying files beside it. Use regular files and directories.
+Proton copies this layout into `umu/OptiScaler/custom/` in the prefix.
+Unset the variable and launch with OptiScaler enabled to remove Proton's copies.
+Files you added or edited in the prefix are preserved.

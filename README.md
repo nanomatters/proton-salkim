@@ -73,6 +73,7 @@ For settings with the `WINE_` prefix, see [Wine environment variables](#wine-env
 | `PROTON_MLFG_UPGRADE` | `0` or `1` | Automatic on hardware with native FP8 | Requests or disables AMD's machine learning frame generation upgrade when a provider is active. The game must support frame generation. |
 | `DXIL_SPIRV_CONFIG` | `wmma_rdna3_workaround` | Off | Enables FP8 emulation on RDNA 3. Machine learning frame generation (MLFG 4.0.2) requires it. FSR 4 INT8 upscaling works without it. |
 | `PROTON_USE_OPTISCALER` | `0`, `1`, stable version, `nightly` or `nightly-YYYYMMDD` | Off | Enables OptiScaler and prepares its dependencies. Use `1` for the default stable release. |
+| `PROTON_OPTISCALER_PROVIDER` | Absolute Linux directory | Unset | Supplies [custom providers](docs/UPSCALERS.md#custom-optiscaler-providers) to OptiScaler. |
 | `PROTON_OPTISCALER_CONFIG` | `Section.Key=Value` | No overrides | Sets existing options in `OptiScaler.ini`. |
 | `PROTON_OPTISCALER_NAME` | DLL filename | `dxgi.dll` | Chooses the proxy DLL name Wine uses to load OptiScaler. |
 

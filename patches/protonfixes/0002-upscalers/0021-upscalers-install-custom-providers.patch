@@ -1,0 +1,248 @@
+From: Erhan Bilgili <erhan.bilgili@gmail.com>
+Subject: [PATCH] upscalers: Install custom OptiScaler providers.
+
+---
+diff --git a/tests/test_optiscaler.py b/tests/test_optiscaler.py
+index fa6603d..2be14b4 100644
+--- a/tests/test_optiscaler.py
++++ b/tests/test_optiscaler.py
+@@ -911,6 +911,122 @@ class OptiscalerTests(unittest.TestCase):
+         setup.assert_not_called()
+         self.assertEqual(env, {'FSR4_UPGRADE': '0', 'MLFG_UPGRADE': '0'})
+
++    def launch_with_providers(self, source=None):
++        env = {'PROTON_USE_OPTISCALER': self.version}
++        if source is not None:
++            env['PROTON_OPTISCALER_PROVIDER'] = str(source)
++        with mock.patch.object(nightly, 'resolve', return_value=self.item) as resolve, \
++                mock.patch.object(nightly, 'prepare', side_effect=self.package):
++            upscalers.setup_upscalers({'optiscaler'}, env, self.compat, self.prefix)
++        resolve.assert_called_once_with(self.version, self.cache / 'upscalers')
++        self.assertEqual(env['WINE_OPTISCALER_NAME'], 'dxgi.dll')
++        return self.destination / 'OptiScaler/custom'
++
++    def test_custom_providers_require_active_optiscaler(self):
++        source = self.root / 'providers'
++        source.mkdir()
++        (source / 'example.dll').write_bytes(b'dll')
++        env = {'PROTON_OPTISCALER_PROVIDER': str(source)}
++        upscalers.setup_upscalers(set(), env, self.compat, self.prefix)
++        self.assertFalse((self.destination / 'OptiScaler/custom').exists())
++        env['PROTON_USE_OPTISCALER'] = 'nightly'
++        with mock.patch.object(nightly, 'resolve', side_effect=OSError('offline')):
++            upscalers.setup_upscalers({'optiscaler'}, env, self.compat, self.prefix)
++        self.assertNotIn('WINE_OPTISCALER_NAME', env)
++        self.assertFalse((self.destination / 'OptiScaler/custom').exists())
++
++    def test_custom_providers_sync_files_under_their_original_names(self):
++        source = self.root / 'Extra providers'
++        dll = Path('Example/ffx_vk/engine.dll')
++        ini = dll.with_name('vulkan_requirements.ini')
++        fg = Path('Another/dlssg/fg.dll')
++        for name in (dll, ini, fg):
++            (source / name).parent.mkdir(parents=True, exist_ok=True)
++            (source / name).write_bytes(b'original')
++        custom = self.launch_with_providers(source)
++        for name in (dll, ini, fg):
++            self.assertEqual((custom / name).read_bytes(), b'original')
++        with mock.patch.object(nightly, 'install') as install:
++            self.launch_with_providers(source)
++            install.assert_not_called()
++        (source / dll).write_bytes(b'replaced')
++        (source / fg).unlink()
++        (custom / ini).write_bytes(b'local edit')
++        self.launch_with_providers(source)
++        self.assertEqual((custom / dll).read_bytes(), b'replaced')
++        self.assertFalse((custom / fg).exists())
++        self.assertEqual((custom / ini).read_bytes(), b'local edit')
++        self.launch_with_providers()
++        self.assertFalse((custom / dll).exists())
++        self.assertEqual((custom / ini).read_bytes(), b'local edit')
++        self.assertEqual((source / dll).read_bytes(), b'replaced')
++        self.assertTrue(upscalers.check_optiscaler(self.compat, self.prefix, ignore_version=True))
++
++    def test_custom_providers_preserve_unmanaged_files(self):
++        custom = self.launch_with_providers()
++        source = self.root / 'providers'
++        for folder in (custom, source):
++            (folder / 'Example/ffx').mkdir(parents=True)
++            (folder / 'Example/ffx/a.dll').write_bytes(b'same')
++        (source / 'Example/ffx/b.dll').write_bytes(b'new')
++        self.launch_with_providers(source)
++        self.assertTrue((custom / 'Example/ffx/b.dll').exists())
++        self.launch_with_providers()
++        self.assertFalse((custom / 'Example/ffx/b.dll').exists())
++        self.assertEqual((custom / 'Example/ffx/a.dll').read_bytes(), b'same')
++
++    def test_custom_providers_repair_missing_copies_and_switch_sources(self):
++        source = self.root / 'first'
++        other = self.root / 'second'
++        name = Path('Example/ffx/a.dll')
++        for folder in (source, other):
++            (folder / name).parent.mkdir(parents=True)
++            (folder / name).write_text(folder.name)
++        custom = self.launch_with_providers(source)
++        (custom / name).unlink()
++        self.launch_with_providers(source)
++        self.assertEqual((custom / name).read_text(), 'first')
++        self.launch_with_providers(other)
++        self.assertEqual((custom / name).read_text(), 'second')
++        self.assertEqual((source / name).read_text(), 'first')
++
++    def test_custom_provider_failures_preserve_the_previous_install(self):
++        source = self.root / 'providers'
++        source.mkdir()
++        (source / 'old.dll').write_bytes(b'previous')
++        custom = self.launch_with_providers(source)
++        before = self.snapshot()
++        for invalid in ('relative', self.root / 'missing', source / 'old.dll', custom, self.root):
++            with self.subTest(path=invalid):
++                self.launch_with_providers(invalid)
++                self.assertEqual(self.snapshot(), before)
++        (source / 'old.dll').unlink()
++        (source / 'new.dll').write_bytes(b'new')
++        with mock.patch.object(upscalers, '__set_tracked_items', side_effect=OSError('disk full')):
++            self.launch_with_providers(source)
++        self.assertEqual(self.snapshot(), before)
++        self.launch_with_providers(source)
++        self.assertEqual((custom / 'new.dll').read_bytes(), b'new')
++        self.assertFalse((custom / 'old.dll').exists())
++
++    def test_custom_provider_links_cannot_redirect_installation(self):
++        source = self.root / 'providers'
++        source.mkdir()
++        outside = self.root / 'outside'
++        outside.mkdir()
++        (outside / 'a.dll').write_bytes(b'local')
++        (source / 'link').symlink_to(outside)
++        custom = self.launch_with_providers(source)
++        self.assertFalse((custom / 'link').exists())
++        (source / 'link').unlink()
++        (source / 'link').mkdir()
++        (source / 'link/b.dll').write_bytes(b'new')
++        custom.mkdir(exist_ok=True)
++        (custom / 'link').symlink_to(outside)
++        self.launch_with_providers(source)
++        self.assertFalse((outside / 'b.dll').exists())
++        self.assertEqual((outside / 'a.dll').read_bytes(), b'local')
++
+     def test_failed_streamline_bootstrap_does_not_disable_optiscaler(self):
+         self.streamline_setup.side_effect = streamline_setup
+         with mock.patch.object(upscalers.streamline, 'resolve', side_effect=OSError('offline')):
+diff --git a/upscalers.py b/upscalers.py
+index 38b0af2..cdb9934 100644
+--- a/upscalers.py
++++ b/upscalers.py
+@@ -75,13 +75,14 @@ def __get_opti_files(version: str = 'default') -> tuple[str, dict]:
+     return 'drive_c/windows/system32/umu/', __get_dll_manifest('optiscaler', version)
+
+
+-def __get_tracked_items(compat_dir: str, section: str) -> dict:
++def __get_tracked_items(compat_dir: str, section: Union[str, None] = None) -> dict:
+     tracking_file = os.path.join(compat_dir, __version_file)
+     try:
+         with open(tracking_file, encoding='utf-8') as file_fd:
+             data = file_fd.read()
+         tracked_versions = json.loads(data)
+-        tracked_versions = tracked_versions[section]
++        if section is not None:
++            return tracked_versions[section]
+     except Exception as e:
+         log.warn(f'Error while reading version file "{tracking_file}"')
+         raise e
+@@ -262,25 +263,88 @@ def setup_optiscaler(
+         return False
+
+
++def __provider_files(directory):
++    # Propagate scan errors so an unreadable directory never looks like a removal.
++    for path in directory.iterdir():
++        if path.is_symlink():
++            raise ValueError(f'Unexpected link in OptiScaler providers: {path}')
++        if path.is_dir():
++            yield from __provider_files(path)
++        elif path.is_file():
++            yield path
++        else:
++            raise ValueError(f'Unexpected provider file: {path}')
++
++
++def __sync_optiscaler_providers(env, compat_dir, prefix_dir, records):
++    from upscalers.storage import directory_override
++
++    source = directory_override(env, 'PROTON_OPTISCALER_PROVIDER')
++    custom = Path(prefix_dir).resolve() / nightly.ROOT / 'OptiScaler/custom'
++    if custom.resolve() != custom:
++        raise ValueError(f'Redirected OptiScaler provider directory: {custom}')
++    if source:
++        source = source.resolve(strict=True)
++        if source.is_relative_to(custom) or custom.is_relative_to(source):
++            raise ValueError('OptiScaler source and destination directories overlap')
++
++    # Relinquish ownership of files edited or replaced in the prefix.
++    owned = {}
++    for name, digest in records.items():
++        target = custom / nightly.safe_name(name)
++        if target.resolve() == target and target.is_file() and nightly.file_hash(target) == digest:
++            owned[name] = digest
++
++    files = {}
++    if source:
++        for path in __provider_files(source):
++            name = path.relative_to(source).as_posix()
++            target = custom / nightly.safe_name(name)
++            if name not in owned and os.path.lexists(target):
++                log.warn(f'Keeping local OptiScaler provider file: {target}')
++                continue
++            files[name] = nightly.file_hash(path)
++
++    unchanged = {name for name in files if files[name] == owned.get(name)}
++    if files == records and len(unchanged) == len(files):
++        return
++
++    custom.parent.mkdir(parents=True, exist_ok=True)
++    with tempfile.TemporaryDirectory(prefix='.providers-', dir=custom.parent) as tmp:
++        stage = Path(tmp)
++        changed = files.keys() - unchanged
++        for name in changed:
++            target = stage / name
++            target.parent.mkdir(parents=True, exist_ok=True)
++            shutil.copyfile(source / name, target)
++            if nightly.file_hash(target) != files[name]:
++                raise ValueError(f'OptiScaler provider changed during setup: {name}')
++        nightly.install(stage, custom, owned.keys() - unchanged, changed,
++                        lambda: __set_tracked_items(compat_dir, 'opti_provider_files', files))
++
++
+ def __setup_optiscaler(env, compat_dir, prefix_dir, version):
+     log.info(f'Setting up OptiScaler version "{version}".')
+     download_optiscaler(compat_dir, prefix_dir, version)
+     enabled = check_optiscaler(compat_dir, prefix_dir, version, ignore_version=True)
+     if enabled:
+-        tracked = __get_tracked_items(compat_dir, __opti_section)
+-        installed_version = next(iter(tracked.values()))['version']
++        tracking = __get_tracked_items(compat_dir)
++        installed_version = next(iter(tracking[__opti_section].values()))['version']
+         log.info(f'Using OptiScaler "{installed_version}"')
+         # Use the installed channel, including an offline fallback. Streamline is
+         # independently tracked so its failure cannot disable the main package.
+         if nightly.is_nightly(installed_version):
+-            try:
+-                records = __get_tracked_items(compat_dir, 'opti_streamline_files')
+-            except (KeyError, FileNotFoundError):
+-                records = {}
+             streamline.setup(config.path.cache_dir / 'upscalers', Path(prefix_dir) / nightly.ROOT,
+-                             records, lambda files: __set_tracked_items(
++                             tracking.get('opti_streamline_files', {}), lambda files: __set_tracked_items(
+                                  compat_dir, 'opti_streamline_files', files))
+
++        providers = tracking.get('opti_provider_files', {})
++        if providers or env.get('PROTON_OPTISCALER_PROVIDER'):
++            try:
++                __sync_optiscaler_providers(env, compat_dir, prefix_dir, providers)
++            except Exception as error:
++                log.warn(f'Keeping the previous OptiScaler providers: {error}')
++
+     if enabled and (env_config := env.get('PROTON_OPTISCALER_CONFIG', '')):
+         ini = os.path.join(prefix_dir, nightly.ROOT, 'OptiScaler.ini')
+         original = Path(ini).read_bytes()
