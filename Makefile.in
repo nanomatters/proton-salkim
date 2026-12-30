@@ -335,10 +335,23 @@ GST_BASE_HOST_DEPENDS = gst_orc
 
 GST_BASE_DEPENDS += $(WAYLAND_PROTOCOLS_DEPENDENCY)
 
+GST_BASE_CONVERTER := gst-libs/gst/video/video-converter.c
+GST_BASE_CONVERTER_PATCH := $(SRC)/patches/gst-plugins-base/0001-nv12-yuy2.patch
+GST_BASE_SOURCE_ARGS += --exclude=/$(GST_BASE_CONVERTER)
+
 $(eval $(call rules-source,gst_base,$(SRCDIR)/gstreamer/subprojects/gst-plugins-base))
 $(eval $(call rules-meson,gst_base,i386,unix))
 $(eval $(call rules-meson,gst_base,x86_64,unix))
 $(eval $(call rules-meson,gst_base,aarch64,unix))
+
+$(GST_BASE_SRC)/$(GST_BASE_CONVERTER): $(GST_BASE_ORIGIN)/$(GST_BASE_CONVERTER) $(GST_BASE_CONVERTER_PATCH) $(OBJ)/.gst_base-source
+	patch --batch --forward --fuzz=0 --reject-file=- -o "$@.tmp" "$<" < "$(GST_BASE_CONVERTER_PATCH)"
+	mv "$@.tmp" "$@"
+
+$(OBJ)/.gst_base-post-source: $(GST_BASE_SRC)/$(GST_BASE_CONVERTER)
+	touch "$@"
+
+$(foreach arch,$(unix_ARCHS),$(eval $(OBJ)/.gst_base-$(arch)-build: $(OBJ)/.gst_base-post-source))
 
 
 ##

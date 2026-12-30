@@ -1,0 +1,112 @@
+--- a/gst-libs/gst/video/video-converter.c
++++ b/gst-libs/gst/video/video-converter.c
+@@ -3287,7 +3287,93 @@
+   gboolean identity_pack;
+   gint lb_width, out_maxwidth;
+   GstVideoFrame *dest;
++  const GstVideoConverter *convert;
+ } ConvertTask;
++
++static gboolean
++can_convert_NV12_YUY2 (GstVideoConverter * c)
++{
++  const GstVideoInfo *in = &c->in_info, *out = &c->out_info;
++
++  return GST_VIDEO_INFO_FORMAT (in) == GST_VIDEO_FORMAT_NV12 &&
++      GST_VIDEO_INFO_FORMAT (out) == GST_VIDEO_FORMAT_YUY2 &&
++      !GST_VIDEO_INFO_IS_INTERLACED (in) &&
++      !GST_VIDEO_FRAME_IS_INTERLACED (c->src) &&
++      !(in->width & 1) && !(in->height & 1) &&
++      !c->in_x && !c->in_y && !c->out_x && !c->out_y &&
++      c->in_width == in->width && c->in_height == in->height &&
++      c->out_width == in->width && c->out_height == in->height &&
++      out->width == in->width && out->height == in->height &&
++      in->chroma_site == GST_VIDEO_CHROMA_SITE_MPEG2 &&
++      out->chroma_site == GST_VIDEO_CHROMA_SITE_MPEG2 &&
++      gst_video_colorimetry_is_equal (&in->colorimetry, &out->colorimetry) &&
++      CHECK_CHROMA_FULL (c) && CHECK_GAMMA_NONE (c) &&
++      GET_OPT_CHROMA_RESAMPLER_METHOD (c) == GST_VIDEO_RESAMPLER_METHOD_LINEAR &&
++      GET_OPT_DITHER_QUANTIZATION (c) == 1;
++}
++
++/* Reproduce the generic MPEG-2 chroma filters without expanding to AYUV.
++ * Round each horizontal midpoint before vertical interpolation, then apply
++ * the 1:2:1 filter at the output sample. */
++static inline guint
++nv12_vertical (guint a, guint b)
++{
++  return (3 * a + b + 2) >> 2;
++}
++
++static inline guint
++nv12_midpoint (guint a, guint b, guint c, guint d)
++{
++  return nv12_vertical ((a + b + 1) >> 1, (c + d + 1) >> 1);
++}
++
++static inline guint8
++nv12_chroma (const guint8 * uv, const guint8 * other, gssize left, gssize x,
++    gssize right)
++{
++  guint l = nv12_midpoint (uv[left], uv[x], other[left], other[x]);
++  guint c = nv12_vertical (uv[x], other[x]);
++  guint r = nv12_midpoint (uv[x], uv[right], other[x], other[right]);
++
++  return (l + 2 * c + r + 2) >> 2;
++}
++
++static void
++convert_NV12_YUY2_task (gpointer data)
++{
++  const ConvertTask *task = data;
++  const GstVideoFrame *src = task->convert->src;
++  gssize width = task->out_maxwidth;
++  gint height = task->convert->in_height;
++  gint i;
++
++  for (i = task->h_0; i < task->h_1; i++) {
++    /* Chroma rows straddle worker boundaries. Pick the neighbour from the
++     * absolute luma row and clamp only at the edges of the frame. */
++    gint row = i / 2;
++    gint near_row = CLAMP (row + ((i & 1) ? 1 : -1), 0, height / 2 - 1);
++    const guint8 *y = FRAME_GET_PLANE_LINE (src, 0, (gssize) i);
++    const guint8 *uv = FRAME_GET_PLANE_LINE (src, 1, (gssize) row);
++    const guint8 *other = FRAME_GET_PLANE_LINE (src, 1, (gssize) near_row);
++    guint8 *restrict d = FRAME_GET_LINE (task->dest, (gssize) i);
++    gssize x;
++
++    /* U and V alternate in both formats. Handle the edge pairs separately
++     * so the compiler can vectorize the inner loop. */
++    for (x = 0; x < 2; x++) {
++      d[2 * x] = y[x];
++      d[2 * x + 1] = nv12_chroma (uv, other, x, x, width > 2 ? x + 2 : x);
++    }
++    for (; x < width - 2; x++) {
++      d[2 * x] = y[x];
++      d[2 * x + 1] = nv12_chroma (uv, other, x - 2, x, x + 2);
++    }
++    for (; x < width; x++) {
++      d[2 * x] = y[x];
++      d[2 * x + 1] = nv12_chroma (uv, other, x - 2, x, x);
++    }
++  }
++}
+
+ static void
+ convert_generic_task (ConvertTask * task)
+@@ -3384,6 +3470,7 @@
+
+   for (i = 0; i < n_threads; i++) {
+     tasks[i].dest = dest;
++    tasks[i].convert = convert;
+     tasks[i].pack_lines = convert->pack_lines[i];
+     tasks[i].idx = i;
+     tasks[i].pack_lines_count = pack_lines;
+@@ -3399,6 +3486,7 @@
+   }
+
+   gst_parallelized_task_runner_run (convert->conversion_runner,
++      can_convert_NV12_YUY2 (convert) ? convert_NV12_YUY2_task :
+       (GstParallelizedTaskFunc) convert_generic_task, (gpointer) tasks_p);
+
+   if (convert->borderline) {
