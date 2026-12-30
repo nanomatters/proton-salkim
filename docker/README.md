@@ -7,6 +7,21 @@ Proton. The automated creation of the official images lives in
 used to create local images too.
 
 
+Mesa build dependencies
+-----------------------
+
+For x86_64 builds, the first container launch creates a local
+`localhost/proton-salkim-sdk` image from the selected Steam Runtime SDK.
+It installs the LLVM, Clang and SPIR-V translator development packages
+listed in `mesa.Dockerfile`. Changing the base image ID or Dockerfile
+creates a new cache entry. The first build needs access to the SDK's
+package repositories.
+
+Mesa builds `mesa_clc` and `vtn_bindgen2` once for both x86 architectures.
+The packaged Vulkan drivers do not depend on LLVM or Clang. ARM64 builds
+use the original SDK directly.
+
+
 Local Changes And Testing
 -------------------------
 

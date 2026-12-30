@@ -87,11 +87,12 @@ snapshot:
         self.assertEqual(snapshots["XCB32"], "")
         self.assertNotIn("mesa-i386-build:", database)
 
-    def test_radv_aco_only_and_offline_dependencies(self):
+    def test_amd_and_intel_drivers_without_runtime_llvm(self):
         snapshots, _, _ = self.inspect()
         options = snapshots["OPTIONS"].split()
-        for option in ("-Dvulkan-drivers=amd", "-Dgallium-drivers=", "-Dllvm=disabled",
-                       "-Damd-options=", "-Dplatforms=x11,wayland", "-Dopengl=false",
+        for option in ("-Dvulkan-drivers=amd,intel,intel_hasvk", "-Dmesa-clc=system",
+                       "-Dgallium-drivers=", "-Dllvm=disabled", "-Damd-options=",
+                       "-Dplatforms=x11,wayland", "-Dopengl=false",
                        "-Dglx=disabled", "-Degl=disabled", "-Dgbm=disabled", "-Db_lto=false",
                        "-Dspirv-tools=disabled",
                        "--wrap-mode=nodownload", "-Dlibdrm:default_library=static",
@@ -120,6 +121,7 @@ snapshot:
         _, database, _ = self.inspect()
         for arch in ("i386", "x86_64"):
             rule = self.rule(database, str(self.directory / f".mesa-{arch}-configure"))
+            self.assertIn(".mesa-clc-build", rule)
             self.assertIn(f".mesa-xcb-{arch}-build", rule)
             self.assertIn(".mesa-post-source", rule)
         patched = self.rule(database, str(self.directory / ".mesa-post-source"))
@@ -134,12 +136,61 @@ snapshot:
         for arch in ("i386", "x86_64"):
             rule = self.rule(database, str(self.directory / f".mesa-{arch}-dist"))
             self.assertIn("mesa-package.py", rule)
+            for driver in ("radeon", "intel", "intel_hasvk"):
+                self.assertIn(f"mesa-install-driver,{arch},{driver}", rule)
             self.assertNotIn("find -type", rule)
             self.assertNotIn("libxcb", rule)
         self.assertNotRegex(database, r"(?m)^mesa-xcb-(?:i386|x86_64)-dist:")
         all_dist = self.rule(database, "all-dist")
         self.assertIn("mesa-dist", all_dist)
         self.assertNotIn("mesa-xcb", all_dist)
+
+    def test_sdk_cache_and_architecture(self):
+        docker = self.directory / "docker"
+        docker.mkdir()
+        (docker / "mesa-sdk.sh").symlink_to(ROOT / "docker/mesa-sdk.sh")
+        recipe = docker / "mesa.Dockerfile"
+        recipe.write_text("FROM base\n")
+        engine = self.directory / "engine"
+        engine.write_text("""#!/bin/bash
+case "$1" in
+    image)
+        if [[ $3 == --format ]]; then cat base-id; else test -f "${3##*/}"; fi ;;
+    build)
+        echo "$5" >> builds
+        test ! -f fail && touch "${5##*/}" ;;
+    run) echo "$*" >> runs ;;
+    *) exit 1 ;;
+esac
+""")
+        engine.chmod(0o755)
+
+        def launch(arch="x86_64"):
+            return subprocess.run(
+                ["make", "-s", "-f", str(ROOT / "Makefile.in"), "test-container",
+                 f"SRCDIR={self.directory}", f"CONTAINER_ENGINE={engine}",
+                 f"TARGET_ARCH={arch}", "STEAMRT_IMAGE=base"],
+                cwd=self.directory, capture_output=True, text=True, timeout=30,
+            )
+
+        builds = self.directory / "builds"
+        runs = self.directory / "runs"
+        base = self.directory / "base-id"
+        base.write_text("v1")
+        launch("arm64").check_returncode()
+        self.assertIn(" base /bin/bash", runs.read_text())
+        self.assertFalse(builds.exists())
+        launch().check_returncode()
+        launch().check_returncode()
+        self.assertEqual(len(builds.read_text().splitlines()), 1)
+        self.assertEqual(runs.read_text().count(builds.read_text().strip()), 2)
+        base.write_text("v2")
+        launch().check_returncode()
+        recipe.write_text("FROM base\nRUN true\n")
+        (self.directory / "fail").touch()
+        self.assertNotEqual(launch().returncode, 0)
+        self.assertEqual(len(set(builds.read_text().splitlines())), 3)
+        self.assertEqual(len(runs.read_text().splitlines()), 4)
 
     def test_arm_build_excludes_mesa(self):
         source = (ROOT / "Makefile.in").read_text()

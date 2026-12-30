@@ -30,7 +30,8 @@ class MesaNoticesTests(unittest.TestCase):
             self.source("mesa/licenses/" + name, (name + " full licence text").encode())
         self.source("mesa/docs/license.rst", b"Mesa licence documentation")
         self.source("mesa/src/util/blake3/README", b"BLAKE3 version 1.8.2.")
-        for path in ("src/util/softfloat.c", "src/c11/impl/threads_posix.c", "src/amd/vulkan/radv_device.c", "include/vulkan/vulkan_core.h"):
+        for path in ("src/util/softfloat.c", "src/c11/impl/threads_posix.c", "src/amd/vulkan/radv_device.c",
+                     "src/intel/vulkan/anv_device.c", "src/intel/vulkan_hasvk/anv_device.c", "include/vulkan/vulkan_core.h"):
             self.source("mesa/" + path, b"/* Copyright Actual Author */\nint source_only;\n")
         for path in ("xf86drm.c", "amdgpu/amdgpu_device.c", "include/drm/drm.h"):
             self.source("libdrm/" + path, b"/* Copyright DRM Author */\nint source_only;\n")

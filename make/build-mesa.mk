@@ -1,4 +1,4 @@
-# RADV is private to Proton and selected only by PROTON_RADV=1.
+# Private Vulkan drivers selected by PROTON_MESA.
 MESA_ARCHS := $(filter i386 x86_64,$(unix_ARCHS))
 MESA_DEPENDS := wayland-protocols
 MESA_LDFLAGS := -Wl,--exclude-libs,libdrm.a:libdrm_amdgpu.a
@@ -29,13 +29,14 @@ define mesa-download
 endef
 
 include $(SRC)/make/mesa-xcb.mk
+include $(SRC)/make/mesa-clc.mk
 
 MESA_MESON_ARGS := \
 	--buildtype=release --wrap-mode=nodownload \
 	--force-fallback-for=libdrm,libdrm_amdgpu \
 	-Dallow-fallback-for=libdrm \
 	-Db_lto=false -Db_ndebug=true \
-	-Dvulkan-drivers=amd -Dgallium-drivers= -Dplatforms=x11,wayland \
+	-Dvulkan-drivers=amd,intel,intel_hasvk -Dmesa-clc=system -Dgallium-drivers= -Dplatforms=x11,wayland \
 	-Dvideo-codecs=all_free,h264dec,h265dec \
 	-Dllvm=disabled -Damd-options= \
 	-Dopengl=false -Dglx=disabled -Degl=disabled -Dgbm=disabled \
@@ -78,21 +79,28 @@ $(OBJ)/.mesa-source: $(OBJ)/.mesa-post-source
 mesa-source: $(OBJ)/.mesa-post-source
 all-source: mesa-source
 
+define mesa-install-driver
+python3 "$(SRCDIR)/make/mesa-package.py" install \
+    "$(MESA_$(1)_DST)/lib/$($(1)-unix_LIBDIR)/libvulkan_$(2).so" \
+    "$(MESA_$(1)_DST)/share/vulkan/icd.d/$(2)_icd.$($(1)_MESON_CPU).json" \
+    "$(DST_DIR)" $(1)
+$(call install-strip,$(MESA_$(1)_DST)/lib/$($(1)-unix_LIBDIR)/libvulkan_$(2).so,$(DST_LIBDIR)/mesa/$($(1)-unix_LIBDIR))
+endef
+
 define mesa-arch-rules
 $(call rules-meson,mesa,$(1),unix)
 
 MESA_$(1)_ENV += \
+	PATH="$$(MESA_CLC_OBJ)/src/compiler/clc:$$(MESA_CLC_OBJ)/src/compiler/spirv:$$$$PATH" \
 	PKG_CONFIG_PATH="$$(MESA_XCB_$(1)_PKG_CONFIG_PATH):$$(WAYLAND_PROTOCOLS_$(1)_DST)/share/pkgconfig" \
 	MESA_GIT_SHA1_OVERRIDE="$$(shell git -C $$(MESA_ORIGIN) rev-parse HEAD)"
 
-$$(OBJ)/.mesa-$(1)-configure: $$(OBJ)/.mesa-xcb-$(1)-build $$(OBJ)/.mesa-post-source $$(SRCDIR)/make/build-mesa.mk
+$$(OBJ)/.mesa-$(1)-configure: $$(OBJ)/.mesa-clc-build $$(OBJ)/.mesa-xcb-$(1)-build $$(OBJ)/.mesa-post-source $$(SRCDIR)/make/build-mesa.mk
 
 $$(OBJ)/.mesa-$(1)-dist: $$(SRCDIR)/make/mesa-package.py
-	python3 "$$(SRCDIR)/make/mesa-package.py" install \
-	    "$$(MESA_$(1)_DST)/lib/$$($(1)-unix_LIBDIR)/libvulkan_radeon.so" \
-	    "$$(MESA_$(1)_DST)/share/vulkan/icd.d/radeon_icd.$$($(1)_MESON_CPU).json" \
-	    "$$(DST_DIR)" $(1)
-	$$(call install-strip,$$(MESA_$(1)_DST)/lib/$$($(1)-unix_LIBDIR)/libvulkan_radeon.so,$$(DST_LIBDIR)/mesa/$$($(1)-unix_LIBDIR))
+	$$(call mesa-install-driver,$(1),radeon)
+	$$(call mesa-install-driver,$(1),intel)
+	$$(call mesa-install-driver,$(1),intel_hasvk)
 	touch "$$@"
 endef
 

@@ -38,6 +38,8 @@ def validate_driver(driver, arch):
     if not re.search(r"^\s*Type:\s*DYN\b", output, re.M):
         raise ValueError(f"Expected a shared driver: {driver}")
     needed = re.findall(r"\(NEEDED\).*\[([^]]+)\]", output)
+    if any(name.startswith(("libLLVM", "libclang")) for name in needed):
+        raise ValueError(f"Unexpected shader tool dependency: {driver}")
     if any(name.startswith("libdrm") for name in needed):
         raise ValueError(f"Mesa must embed its private DRM dependency: {driver}")
     if re.search(r"\((?:RPATH|RUNPATH)\)", output):
@@ -70,13 +72,16 @@ def install(driver, upstream_manifest, destination, arch):
         raise ValueError(f"Missing ICD file format version: {upstream_manifest}")
     if "library_arch" in icd and icd["library_arch"] != bits:
         raise ValueError(f"Wrong ICD architecture: {upstream_manifest}")
+    match = re.fullmatch(r"libvulkan_(radeon|intel|intel_hasvk)\.so", driver.name)
+    if not match or pathlib.Path(icd["library_path"]).name != driver.name:
+        raise ValueError(f"Unexpected Vulkan driver for {upstream_manifest}: {driver}")
     validate_driver(driver, arch)
-    relative = f"lib/mesa/{triplet}/libvulkan_radeon.so"
+    relative = f"lib/mesa/{triplet}/{driver.name}"
     library = destination / relative
     library.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(driver, library)
     icd["library_path"] = "../../../" + relative
-    atomic_json(destination / f"share/mesa/icd.d/radeon_icd.{suffix}.json", manifest)
+    atomic_json(destination / f"share/mesa/icd.d/{match[1]}_icd.{suffix}.json", manifest)
 
 
 def metadata(source, patches, destination, arches):
@@ -120,6 +125,9 @@ def data(mesa, libdrm, destination):
     files = [(mesa / "src/util/00-mesa-defaults.conf", config / "00-mesa-defaults.conf")]
     files += [(mesa / "src/amd/vulkan" / name, config / name)
               for name in ("00-radv-defaults.conf", "01-radv-performance.conf")]
+    for path in ("vulkan/00-anv-defaults.conf", "vulkan_hasvk/00-hasvk-defaults.conf"):
+        source = mesa / "src/intel" / path
+        files.append((source, config / source.name))
     files.append((libdrm / "data/amdgpu.ids", destination / "share/mesa/libdrm/amdgpu.ids"))
     contents = [(target, source.read_bytes()) for source, target in files]
     link = config / "99-system.conf"

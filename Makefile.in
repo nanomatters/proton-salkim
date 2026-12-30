@@ -2243,9 +2243,15 @@ ifeq ($(CONTAINER_ENGINE),)
 	CONTAINER_ENGINE := docker
 endif
 
-DOCKER_BASE = $(CONTAINER_ENGINE) run --rm -v $(SRC):$(SRC)$(CONTAINER_MOUNT_OPTS) -v $(OBJ):$(OBJ)$(CONTAINER_MOUNT_OPTS) \
+ifeq ($(TARGET_ARCH),x86_64)
+BUILD_IMAGE = $$("$(SRC)/docker/mesa-sdk.sh" "$(CONTAINER_ENGINE)" "$(STEAMRT_IMAGE)")
+else
+BUILD_IMAGE = $(STEAMRT_IMAGE)
+endif
+
+DOCKER_BASE = image="$(BUILD_IMAGE)" && $(CONTAINER_ENGINE) run --rm -v $(SRC):$(SRC)$(CONTAINER_MOUNT_OPTS) -v $(OBJ):$(OBJ)$(CONTAINER_MOUNT_OPTS) \
                 -w $(OBJ) -e MAKEFLAGS \
-                $(DOCKER_OPTS) $(STEAMRT_IMAGE)
+                $(DOCKER_OPTS) "$$image"
 
 .PHONY: dist deploy redist symstore-tarball
 .DEFAULT dist deploy redist symstore-tarball:

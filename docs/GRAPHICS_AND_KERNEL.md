@@ -1,22 +1,26 @@
 # Graphics and the optional Salkim kernel
 
-## The bundled RADV driver
+## Bundled Mesa Vulkan drivers
 
-Wineland normally uses your distribution's Vulkan drivers. To select the
-bundled Mesa RADV driver for an AMD GPU, add this Steam launch option.
+Wineland uses your system's Vulkan drivers by default. To use the bundled
+Mesa drivers for AMD (RADV) and Intel (ANV and HasVK), add this Steam launch
+option.
 
 ```sh
-PROTON_RADV=1 %command%
+PROTON_MESA=1 %command%
 ```
 
-This selects the private `radv-salkim` build for that launch. Your system's
-OpenGL libraries and Vulkan drivers for other vendors stay in use. The standard
-x86_64 packages include 32 bit and 64 bit RADV libraries. ARM64 packages use
-the system driver. Remove the option to return to your distribution's RADV.
+The standard x86_64 packages include 32-bit and 64-bit drivers. ARM64 packages
+use system drivers. Wineland leaves OpenGL and other vendors' Vulkan drivers
+alone and respects explicit Vulkan driver selections.
 
-The bundled driver follows Mesa development and carries additional Wineland
-changes. It works with supported distribution kernels. The available
-optimisations depend on the interfaces your kernel advertises.
+`PROTON_RADV` is a legacy alias for `PROTON_MESA`. Both enable the same
+AMD and Intel drivers. If both are set, `PROTON_MESA` takes priority.
+Set `PROTON_MESA=0` to use system drivers for a game.
+
+The bundled drivers follow Mesa development and work with supported
+distribution kernels. The AMD optimisations below depend on the interfaces
+your kernel advertises.
 
 ### Sparse texture streaming
 
@@ -47,7 +51,7 @@ mapping support.
 To compare with kernel submission while keeping the same RADV build, use this launch option.
 
 ```sh
-PROTON_RADV=1 AMD_USERQ=0 %command%
+PROTON_MESA=1 AMD_USERQ=0 %command%
 ```
 
 Remove `AMD_USERQ=0` to restore automatic selection. Setting `AMD_USERQ=1`

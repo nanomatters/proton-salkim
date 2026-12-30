@@ -15,7 +15,7 @@ For launch options, jump to the [environment variable reference](#environment-va
 | Guide | What you will find |
 | --- | --- |
 | <a name="how-do-i-activate-the-wayland-features"></a><a name="how-is-the-initial-monitor-selected"></a><a name="how-does-audio-hotplug-work"></a>[Desktop, audio and controllers](docs/DESKTOP.md) | Native Wayland, game launchers, fullscreen, HDR, Steam overlays and monitor selection. PipeWire follows audio device changes and supports USB DualSense haptics in compatible games. |
-| <a name="how-do-i-use-the-bundled-radv-driver"></a><a name="do-i-need-the-salkim-kernel"></a>[Graphics and the optional kernel](docs/GRAPHICS_AND_KERNEL.md) | The bundled AMD Vulkan driver, texture streaming in games such as Control Resonant, AMD user queues and Windows I/O completion ports. |
+| <a name="how-do-i-use-the-bundled-radv-driver"></a><a name="do-i-need-the-salkim-kernel"></a>[Graphics and the optional kernel](docs/GRAPHICS_AND_KERNEL.md) | Bundled AMD and Intel Vulkan drivers, texture streaming in games such as Control Resonant, AMD user queues and Windows I/O completion ports. |
 | <a name="how-are-upscaler-upgrades-managed"></a><a name="how-do-i-use-optiscaler-nightlies"></a>[Upscalers and frame generation](docs/UPSCALERS.md) | How to share newer FSR, DLSS and XeSS libraries between games, see which version is running, or use OptiScaler. |
 | <a name="how-do-i-enable-the-hud-with-proton_hud"></a><a name="what-do-the-presentation-latency-readings-measure"></a>[Performance HUD](docs/HUD.md) | FPS, frame pacing, hardware readings and presentation latency in Direct3D games. |
 | <a name="which-one-is-the-correct-name-wineland-or-salkim"></a><a name="is-it-experimental"></a><a name="how-is-artificial-intelligence-used"></a><a name="what-is-the-relationship-to-cachyos-proton"></a>[About the project](docs/PROJECT.md) | Where Wineland came from, why I also call it Salkim and how I use AI in development. |
@@ -101,7 +101,8 @@ For settings with the `WINE_` prefix, see [Wine environment variables](#wine-env
 
 | Variable | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `PROTON_RADV` | `0` or `1` | System Vulkan drivers | Selects Wineland's bundled RADV for AMD on supported x86 packages. |
+| `PROTON_MESA` | `0` or `1` | System Vulkan drivers | Use bundled RADV (AMD), ANV and HasVK (Intel) on x86_64. Takes priority over `PROTON_RADV`. |
+| `PROTON_RADV` | `0` or `1` | System Vulkan drivers | Legacy alias for `PROTON_MESA`. |
 | `AMD_USERQ` | `0` or `1` | Automatic in bundled RADV | Use `0` to select kernel queues. With `1` RADV still checks support for each engine. |
 | `PROTON_HUD` | `0` or `1` to `5`, optionally followed by HUD items | Off | Shows a performance preset. Append `,hide` to start hidden. |
 | `DXVK_HUD` | Comma separated HUD items, `0`, `1` or `full` | Generated from the Proton preset if set | Selects HUD items directly and takes precedence over `PROTON_HUD`. |

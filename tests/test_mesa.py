@@ -1,4 +1,4 @@
-"""Test private RADV discovery without loading Vulkan or changing host drivers."""
+"""Test private Mesa driver discovery without loading Vulkan or changing host drivers."""
 
 import ast
 import json
@@ -22,7 +22,7 @@ class MesaTests(unittest.TestCase):
         self.files = self.root / "files"
         self.host = self.root / "host"
         self.runtime = self.root / "pressure-vessel/vulkan/icd.d"
-        self.env = {"PROTON_RADV": "1", "HOME": str(self.root / "home"),
+        self.env = {"PROTON_MESA": "1", "HOME": str(self.root / "home"),
                     "XDG_CONFIG_DIRS": str(self.root / "config"),
                     "XDG_DATA_DIRS": str(self.host)}
         self.log = mock.Mock()
@@ -30,15 +30,16 @@ class MesaTests(unittest.TestCase):
         self.metadata = {"mesa": "a" * 40, "patches": ["b" * 40, "c" * 40],
                          "architectures": ["x86_64", "i386"]}
         for arch, triplet, elf_class, machine in mesa.ARCHITECTURES.values():
-            driver = self.files / "lib/mesa" / triplet / "libvulkan_radeon.so"
-            driver.parent.mkdir(parents=True)
+            directory = self.files / "lib/mesa" / triplet
+            directory.mkdir(parents=True)
             header = bytearray(20)
             header[:6] = b"\x7fELF" + bytes((elf_class, 1))
             header[18:20] = machine.to_bytes(2, "little")
-            driver.write_bytes(header)
-            manifest = self.files / "share/mesa/icd.d" / ("radeon_icd." + arch + ".json")
-            self.manifest(manifest, "../../../lib/mesa/" + triplet + "/libvulkan_radeon.so")
-            self.bundled.append(manifest)
+            for name in ("radeon", "intel", "intel_hasvk"):
+                library = f"libvulkan_{name}.so"
+                (directory / library).write_bytes(header)
+                manifest = self.files / "share/mesa/icd.d" / f"{name}_icd.{arch}.json"
+                self.bundled.append(self.manifest(manifest, f"../../../lib/mesa/{triplet}/{library}"))
         self.write_metadata()
         self.data = self.files / "share/mesa"
         drirc = self.data / "drirc.d"
@@ -81,30 +82,69 @@ class MesaTests(unittest.TestCase):
     def selected(self):
         return self.env["VK_DRIVER_FILES"].split(os.pathsep)
 
+    def test_mesa_replaces_only_bundled_drivers_in_runtime_inventory(self):
+        inventory = [self.manifest(self.runtime / f"{i}.json", library) for i, library in enumerate((
+            "/overrides/lib/libvulkan_radeon.so", "libvulkan_intel.so.1",
+            "libvulkan_intel_hasvk.so", "libGLX_nvidia.so.0", "libvulkan_intel_test.so",
+        ))]
+        self.env.update(container="pressure-vessel",
+                        VK_DRIVER_FILES=os.pathsep.join(map(str, inventory)))
+        self.assertTrue(self.configure())
+        self.assertCountEqual(self.selected(), list(map(str, self.bundled + inventory[3:])))
+        self.assertEqual(self.env["VK_DRIVER_FILES"], self.env["VK_ICD_FILENAMES"])
+        self.assertEqual(self.env["PROTON_MESA_VERSION"], "a" * 40 + "+2")
+        before = dict(self.env)
+        self.assertTrue(self.configure())
+        self.assertEqual(self.env, before)
+        self.defaults.assert_not_called()
+
+    def test_radv_alias_selects_the_same_drivers(self):
+        self.host_manifest("intel.json", "libvulkan_intel.so")
+        self.host_manifest("hasvk.json", "libvulkan_intel_hasvk.so")
+        legacy = dict(self.env)
+        legacy["PROTON_RADV"] = legacy.pop("PROTON_MESA")
+        self.assertTrue(self.configure())
+        self.assertTrue(mesa.configure(legacy, self.files, self.log))
+        self.assertEqual(self.selected(), list(map(str, self.bundled)))
+        for key in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "DRIRC_CONFIGDIR",
+                    "AMDGPU_ASIC_ID_TABLE_PATHS", "PROTON_MESA_VERSION"):
+            self.assertEqual(legacy[key], self.env[key])
+
+    def test_mesa_takes_precedence_over_radv(self):
+        for value in ("0", "", "invalid"):
+            with self.subTest(value=value):
+                self.env.update(PROTON_MESA=value, PROTON_RADV="1")
+                before = dict(self.env)
+                self.assertFalse(self.configure())
+                self.assertEqual(self.env, before)
+        self.env.update(PROTON_MESA="1", PROTON_RADV="0")
+        self.assertTrue(self.configure())
+        self.assertEqual(self.selected(), list(map(str, self.bundled)))
+
     def test_disabled_is_noop_even_without_bundle(self):
         for value in (None, "", "0", "true", "yes"):
             with self.subTest(value=value):
                 if value is None:
-                    self.env.pop("PROTON_RADV", None)
+                    self.env.pop("PROTON_MESA", None)
                 else:
-                    self.env["PROTON_RADV"] = value
+                    self.env["PROTON_MESA"] = value
                 before = dict(self.env)
                 with mock.patch.object(mesa, "_bundle", side_effect=AssertionError):
                     self.assertFalse(self.configure())
                 self.assertEqual(self.env, before)
         self.log.assert_not_called()
 
-    def test_preserves_other_gpus_and_replaces_both_host_radv_architectures(self):
+    def test_preserves_other_drivers_and_replaces_host_mesa(self):
         self.host_manifest("radeon_icd.x86_64.json", "/usr/lib/libvulkan_radeon.so")
         self.host_manifest("radeon_icd.i686.json", "/usr/lib32/libvulkan_radeon.so")
-        intel = self.host_manifest("intel_icd.x86_64.json", "libvulkan_intel.so")
+        self.host_manifest("intel_icd.x86_64.json", "libvulkan_intel.so")
         nvidia = self.host_manifest("nvidia_icd.json", "libGLX_nvidia.so.0")
         amdvlk = self.host_manifest("amd_icd64.json", "/opt/amdvlk/amdvlk64.so")
         self.env["LD_LIBRARY_PATH"] = "/existing/lib"
         self.env["VK_LOADER_DRIVERS_SELECT"] = "*radeon*,*nvidia*"
         self.env["VK_LOADER_DRIVERS_DISABLE"] = "*lvp*"
         self.assertTrue(self.configure())
-        self.assertEqual(self.selected(), list(map(str, self.bundled + [amdvlk, intel, nvidia])))
+        self.assertEqual(self.selected(), list(map(str, self.bundled + [amdvlk, nvidia])))
         self.assertEqual(self.env["VK_ICD_FILENAMES"], self.env["VK_DRIVER_FILES"])
         self.assertEqual(self.env["LD_LIBRARY_PATH"], "/existing/lib")
         self.assertEqual(self.env["VK_LOADER_DRIVERS_SELECT"], "*radeon*,*nvidia*")
@@ -163,17 +203,22 @@ class MesaTests(unittest.TestCase):
                 self.assertEqual(self.env, before)
 
     def test_incomplete_bundle_is_atomic(self):
-        self.bundled[1].unlink()
-        before = dict(self.env)
-        self.assertFalse(self.configure())
-        self.assertEqual(self.env, before)
+        for path in [*self.bundled, self.files / "lib/mesa/x86_64-linux-gnu/libvulkan_intel.so"]:
+            with self.subTest(path=path):
+                data = path.read_bytes()
+                path.unlink()
+                before = dict(self.env)
+                self.assertFalse(self.configure())
+                self.assertEqual(self.env, before)
+                path.write_bytes(data)
 
-    def test_wow64_only_needs_declared_64_bit_driver(self):
+    def test_wow64_only_needs_declared_64_bit_drivers(self):
         self.metadata["architectures"] = ["x86_64"]
         self.write_metadata()
-        self.bundled[1].unlink()
+        for path in self.bundled[3:]:
+            path.unlink()
         self.assertTrue(self.configure())
-        self.assertEqual(self.selected(), [str(self.bundled[0])])
+        self.assertEqual(self.selected(), list(map(str, self.bundled[:3])))
 
     def test_missing_build_metadata_is_atomic(self):
         (self.files / "share/mesa/build.json").unlink()
@@ -209,12 +254,12 @@ class MesaTests(unittest.TestCase):
         self.metadata["patches"].append("d" * 64)
         self.write_metadata()
         self.assertTrue(self.configure())
-        self.assertEqual(self.env["PROTON_RADV_VERSION"], "a" * 40 + "+3")
+        self.assertEqual(self.env["PROTON_MESA_VERSION"], "a" * 40 + "+3")
 
     def test_success_reports_source_and_patch_count(self):
         self.assertTrue(self.configure())
-        self.assertEqual(self.env["PROTON_RADV_VERSION"], "a" * 40 + "+2")
-        self.log.assert_called_once_with("Using bundled radv-salkim " + "a" * 12 +
+        self.assertEqual(self.env["PROTON_MESA_VERSION"], "a" * 40 + "+2")
+        self.log.assert_called_once_with("Using bundled Mesa (RADV, ANV, HasVK) " + "a" * 12 +
                                          " with 2 local patches (x86_64, i386)")
 
     def test_data_paths_use_private_directories(self):
@@ -337,6 +382,9 @@ class LauncherStartupTests(unittest.TestCase):
         condition = compile(ast.Expression(selector.test), str(ROOT / "proton"), "eval")
         for value in (None, "", "0", "1", "true"):
             namespace = {"os": mock.Mock(environ={"PROTON_RADV": value})}
+            self.assertEqual(eval(condition, namespace), value == "1")
+        for value, alias in (("0", "1"), ("1", "0"), ("", "1")):
+            namespace = {"os": mock.Mock(environ={"PROTON_MESA": value, "PROTON_RADV": alias})}
             self.assertEqual(eval(condition, namespace), value == "1")
         imports = [node for node in tree.body if isinstance(node, ast.Import)
                    and any(alias.name in ("protonfixes", "utilities", "vulkan_layers")

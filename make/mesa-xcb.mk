@@ -1,4 +1,4 @@
-# Development files for RADV's X11 build. These libraries are never distributed.
+# Development files for Mesa's X11 build. These libraries are never distributed.
 MESA_XCB_VERSION := 1.17.0
 MESA_XCB_PROTO_VERSION := 1.17.0
 MESA_XCB_SRC := $(OBJ)/src-mesa-xcb-$(MESA_XCB_VERSION)

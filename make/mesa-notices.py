@@ -5,7 +5,7 @@ import re
 import shutil
 
 
-MESA_TREES = ("include", "src/amd", "src/compiler", "src/vulkan", "src/util", "src/loader", "src/c11", "src/x11", "src/gallium/include")
+MESA_TREES = ("include", "src/amd", "src/intel", "src/compiler", "src/vulkan", "src/util", "src/loader", "src/c11", "src/x11", "src/gallium/include")
 WAYLAND_PROTOCOLS = ("staging/fifo/fifo-v1.xml", "staging/commit-timing/commit-timing-v1.xml", "unstable/linux-dmabuf/linux-dmabuf-unstable-v1.xml", "stable/presentation-time/presentation-time.xml", "staging/tearing-control/tearing-control-v1.xml", "staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml", "staging/color-management/color-management-v1.xml")
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp", ".inc", ".S", ".s", ".asm", ".glsl", ".comp", ".vert", ".frag", ".geom", ".tesc", ".tese", ".cl", ".py", ".sh", ".build", ".txt", ".xml"}
 HASH_SUFFIXES = {".py", ".sh", ".build", ".txt", ".asm", ".S", ".s"}
@@ -76,6 +76,7 @@ def package(mesa, libdrm, destination, blake3, protocols):
         if not (mesa / "licenses" / name).is_file():
             raise FileNotFoundError(mesa / "licenses" / name)
     collect(mesa, [mesa / path for path in MESA_TREES], destination / "mesa/COPYRIGHTS", (
+        "src/intel/vulkan/anv_device.c", "src/intel/vulkan_hasvk/anv_device.c",
         "src/util/softfloat.c", "src/c11/impl/threads_posix.c", "src/amd/vulkan/radv_device.c", "include/vulkan/vulkan_core.h",
     ))
     collect(libdrm, sorted(libdrm.glob("*.c")) + sorted(libdrm.glob("*.h")) + [libdrm / "amdgpu", libdrm / "include"], destination / "libdrm/COPYRIGHTS", (

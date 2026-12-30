@@ -30,7 +30,7 @@ class MesaPackageTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = pathlib.Path(self.temporary.name)
-        self.driver = self.root / "driver.so"
+        self.driver = self.root / "libvulkan_radeon.so"
         self.driver.write_bytes(b"driver data")
         self.manifest = self.root / "upstream.json"
         self.manifest.write_text(json.dumps(MANIFEST))
@@ -53,6 +53,21 @@ class MesaPackageTests(unittest.TestCase):
         self.assertEqual((manifest.parent / result["ICD"]["library_path"]).resolve(), driver)
         self.assertFalse((self.destination / "share/vulkan/icd.d").exists())
 
+    def test_intel_drivers_use_their_own_manifests(self):
+        for name in ("intel", "intel_hasvk"):
+            self.driver = self.root / f"libvulkan_{name}.so"
+            self.driver.write_bytes(b"intel driver")
+            with self.assertRaises(ValueError):
+                self.install()
+            manifest = copy.deepcopy(MANIFEST)
+            manifest["ICD"]["library_path"] = "/build/" + self.driver.name
+            self.manifest.write_text(json.dumps(manifest))
+            self.install()
+            path = self.destination / f"share/mesa/icd.d/{name}_icd.x86_64.json"
+            library = json.loads(path.read_text())["ICD"]["library_path"]
+            self.assertEqual((path.parent / library).resolve(),
+                             self.destination / "lib/mesa/x86_64-linux-gnu" / self.driver.name)
+
     def test_both_architectures_coexist(self):
         self.install()
         manifest = copy.deepcopy(MANIFEST)
@@ -74,8 +89,9 @@ class MesaPackageTests(unittest.TestCase):
             with self.subTest(output=output), self.assertRaises(ValueError):
                 self.install(output=output)
 
-    def test_forbidden_drm_dependencies_rejected(self):
-        for library in ("libdrm.so.2", "libdrm_amdgpu.so.1"):
+    def test_private_and_build_only_dependencies_rejected(self):
+        for library in ("libdrm.so.2", "libdrm_amdgpu.so.1", "libLLVM.so.19.1",
+                        "libclang-cpp.so.19.1", "libLLVMSPIRVLib.so.19.1"):
             output = elf_header(extra=f"  0x1 (NEEDED) Shared library: [{library}]\n")
             with self.subTest(library=library), self.assertRaises(ValueError):
                 self.install(output=output)
@@ -270,6 +286,8 @@ class MesaPackageTests(unittest.TestCase):
             mesa / "src/util/00-mesa-defaults.conf": b"Mesa defaults\n",
             mesa / "src/amd/vulkan/00-radv-defaults.conf": b"RADV defaults\n",
             mesa / "src/amd/vulkan/01-radv-performance.conf": b"RADV performance\n",
+            mesa / "src/intel/vulkan/00-anv-defaults.conf": b"ANV defaults\n",
+            mesa / "src/intel/vulkan_hasvk/00-hasvk-defaults.conf": b"HasVK defaults\n",
             libdrm / "data/amdgpu.ids": b"AMD device identifiers\n",
         }
         for path, contents in sources.items():

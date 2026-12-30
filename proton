@@ -45,8 +45,8 @@ from proton_config import Settings
 g_user_config = Settings(os.environ, lambda message: print("Proton: " + message, file=sys.stderr))
 g_user_config.apply(os.environ)
 
-# Select the private driver before any module loads Vulkan.
-if os.environ.get("PROTON_RADV") == "1":
+# Select the bundled Mesa drivers before any module loads Vulkan.
+if os.environ.get("PROTON_MESA", os.environ.get("PROTON_RADV")) == "1":
     import mesa
     mesa.configure(os.environ,
                    os.path.join(os.path.dirname(os.path.realpath(__file__)), "files"),
