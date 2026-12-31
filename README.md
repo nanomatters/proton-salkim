@@ -84,6 +84,7 @@ For settings with the `WINE_` prefix, see [Wine environment variables](#wine-env
 | `PROTON_ENABLE_WAYLAND` | `0` or `1` | On in a Wayland session | Selects Wine's native Wayland driver. Use `0` to run through X11 or Xwayland. |
 | `WAYLANDDRV_PRIMARY_MONITOR` | Output name such as `DP-2` | Desktop preference when available | Sets the initial primary output for Wine on Wayland. |
 | `PROTON_WAYLAND_CURSOR_SCALE` | `0.25` to `8.0` | `1.0` | Scales Wine bitmap cursors. A game that draws its own cursor controls its size. |
+| `PROTON_WAYLAND_HIRES_SCROLL` | `0` or `1` | Off | Sends partial mouse wheel steps to the game. By default, Wineland combines them into whole steps for games that scroll too fast or ignore small movements. |
 | `PROTON_WAYLAND_STEAM_OVERLAY` | `0` or `1` | On for eligible Steam games on Wayland | Enables the Linux Steam overlay bridge. Use `0` to disable the Steam overlay for that launch. |
 | `PROTON_WAYLAND_OPENGL_OVERLAY` | `0` or `1` | Off | Adds the experimental OpenGL bridge when the Steam overlay is enabled. |
 | `PROTON_NATIVE_STEAM` | `0` or `1` | Off | Runs the Windows Steam client under Wine. Also disables the Linux Steam overlay bridge. |
