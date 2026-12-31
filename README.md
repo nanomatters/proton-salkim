@@ -112,6 +112,7 @@ For settings with the `WINE_` prefix, see [Wine environment variables](#wine-env
 | `VKD3D_FRAME_RATE` | FPS | Unset | Takes priority over `PROTON_FRAME_RATE` when `DXVK_FRAME_RATE` is unset. |
 | `PROTON_DXVK_LOWLATENCY` | `0` or `1` | Off | Selects the bundled DXVK Low Latency build when available. |
 | `PROTON_DXVK_SAREK` | `0` or `1` | Automatic on older Vulkan hardware | Selects the bundled DXVK Sarek build when available. |
+| `DXVK_SAREK_BACKEND` | `auto`, `vulkan` or `opengl` | `auto` | Selects Sarek's rendering backend. To force OpenGL, use `PROTON_DXVK_SAREK=1 DXVK_SAREK_BACKEND=opengl %command%`. |
 | `PROTON_D7VK_DDRAW` | `0` or `1` | Off | Uses D7VK for 32 bit DirectDraw when included in the build. |
 | `PROTON_LOCAL_SHADER_CACHE` | `0` or `1` | Off | Places shader caches in the game's Steam shader cache directory when the launcher supplies one. |
 | `DXVK_CONFIG` | DXVK option string | Renderer defaults | Wineland supports `d3d11.computeCbvAsSsbo = True` for testing Direct3D 11 compute issues with descriptor heaps. |
